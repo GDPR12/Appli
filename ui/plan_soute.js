@@ -31,12 +31,17 @@ export function emplacementsPlan(p, versions, palettes = null) {
   const sieges = new Set(exces > 0 ? libres.slice(0, exces) : []);
   const occupe = {};
   for (const pal of palettes || []) for (const n of pal.emplacements || []) occupe[n] = pal;
+  // Palettes non identiques : les emplacements de `emplacements_modifies` ont leurs propres caractéristiques.
+  const modifies = p.palettes_identiques === false ? (p.emplacements_modifies || {}) : {};
   return numeros.map((n) => {
     const rampe = n > nSoute;
+    const propre = modifies[n];
+    const masseZone = Number(rampe ? p.masse_max_rampe : p.masse_max_soute);
     return {
       numero: n, zone: rampe ? 'rampe' : 'soute',
       etat: marques.has(n) ? 'indisponible' : sieges.has(n) ? 'passagers' : 'libre',
-      masse_max: Number(rampe ? p.masse_max_rampe : p.masse_max_soute) - (Number(p.tare_palette) || 0),
+      masse_max: propre && Number.isFinite(Number(propre.masse_max)) ? Number(propre.masse_max) : masseZone,
+      modifie: !!propre,
       palette: occupe[n] ? occupe[n].numero : null,
       masse: occupe[n] ? occupe[n].masse : null,
     };
@@ -73,15 +78,16 @@ export function dessinerPlanSoute(conteneur, emplacements, { surClic = null, tit
   svg.appendChild(el('text', { class: 'legende-plan', x: X0 + (nSoute * (L + ESPACE)) / 2, y: 182, 'text-anchor': 'middle' }, 'SOUTE'));
   emplacements.forEach((e, k) => {
     const x = X0 + k * (L + ESPACE), y = 36;
-    const g = el('g', { class: `emplacement ${e.palette ? 'occupe' : e.etat} ${e.zone}`, 'data-numero': e.numero,
+    const g = el('g', { class: `emplacement ${e.palette ? 'occupe' : e.etat} ${e.zone}${e.modifie ? ' modifie' : ''}`, 'data-numero': e.numero,
       transform: `translate(${x} ${y})` });
     const libelle = e.palette
       ? `Emplacement ${e.numero} (${e.zone}) : palette ${e.palette}, ${Math.round(e.masse).toLocaleString('fr-FR')} kg sur ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg`
-      : `Emplacement ${e.numero} (${e.zone}, ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg) : ${ETATS[e.etat] || e.etat}`;
+      : `Emplacement ${e.numero} (${e.zone}${e.modifie ? ', caractéristiques propres' : ''}, ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg) : ${ETATS[e.etat] || e.etat}`;
     g.setAttribute('aria-label', libelle);
     g.appendChild(el('title', {}, libelle));
     g.appendChild(el('rect', { class: 'cadre', width: L, height: H, rx: 5 }));
     g.appendChild(el('text', { class: 'numero', x: 8, y: 17 }, String(e.numero)));
+    if (e.modifie) g.appendChild(el('text', { class: 'marque-modifie', x: L - 8, y: 17, 'text-anchor': 'end' }, '≠'));
     if (e.palette) {
       g.appendChild(el('text', { class: 'palette', x: L / 2, y: 52, 'text-anchor': 'middle' }, `P${e.palette}`));
       g.appendChild(el('text', { class: 'masse', x: L / 2, y: 70, 'text-anchor': 'middle' }, `${Math.round(e.masse).toLocaleString('fr-FR')} kg`));

@@ -88,7 +88,7 @@ def test_parcours_complet(app):
     page.wait_for_function("window.palettiseur.etat.colis.length === 54")
     params = page.evaluate("window.palettiseur.etat.parametres")
     # l'exemple du notebook en reprend les paramètres : 274 x 224 cm sans couloir, ni règles propres à l'application
-    assert params["moteur"] == "notebook" and params["reduction_couloir"] == 0 and params["iata_au_bord"] is False
+    assert params["reduction_couloir"] == 0 and params["palettes_identiques"] is True and "iata_au_bord" not in params
     assert params["regrouper_par_dat"] is True and params["support_minimal"] == 0.8 and params["temps_limite"] == 180
     assert params["longueur_palette"] == 224 and params["largeur_palette"] == 274 and params["axe_cotes"] == "y"
     assert params["masse_max_soute"] == 4536 and params["masse_max_rampe"] == 3000 and params["facteur_masse"] == 0
@@ -105,21 +105,27 @@ def test_parcours_complet(app):
     assert page.is_hidden("#chargement") and page.is_enabled("#btn-optimiser") and page.is_hidden("#bilan-perime")
 
     # --- qualité des palettes (indicateurs de la visualisation du notebook) et plan de la soute
-    assert page.is_visible("#panneau-qualite")
-    entetes = page.locator("#table-qualite thead th").all_inner_texts()
-    assert any("Compacité" in e for e in entetes) and any("Remplissage volumique" in e for e in entetes)
-    assert any("Décalage horizontal" in e for e in entetes) and any("Centre de masse x" in e for e in entetes)
-    assert page.locator("#table-qualite tbody tr").count() == res["n"]
+    assert page.locator("#panneau-qualite").count() == 0                          # plus de tableau au centre : un seul, à droite
+    assert page.is_visible("#carte-qualite")
+    criteres = page.locator("#table-qualite tbody th").all_inner_texts()
+    for critere in ("Compacité", "Remplissage volumique", "Décalage horizontal", "Centre de masse x", "Centre de masse y", "Hauteur", "Surface au sol"):
+        assert any(critere in c for c in criteres), critere
+    assert page.locator("#table-qualite thead th[data-palette]").count() == res["n"]        # une colonne par palette
     resume = page.inner_text("#qualite-resume")
     assert f"Palettes : {res['n']}" in resume and "Hauteur maximale" in resume and "Somme des hauteurs" in resume
     assert page.locator("#qualite-etapes tbody tr").count() == 3                 # heuristique, après la VND, solution finale
     assert page.locator("#plan-bilan g.emplacement").count() == 9 and page.locator("#plan-bilan g.occupe").count() == res["n"]
-    separateur = page.locator("#separateur-qualite")
-    separateur.focus()
-    for _ in range(5):
-        separateur.press("ArrowUp")                                            # agrandit le tableau de qualité (24 px par flèche)
-    capture("qualite")
-    separateur.dblclick()                                                      # taille d'origine pour la suite
+    # colonne de droite : informations sur les colis en haut, optimisation (bilan, vérification, journal, qualité) en bas
+    ordre = page.evaluate("[...document.querySelectorAll('.panneau.droite > section')].filter(e => !e.hidden).map(e => e.id)")
+    assert ordre == ["colis-info", "palette-info", "bilan", "messages", "carte-journal", "carte-qualite"]
+    assert "Compacité" not in page.inner_text("#contenu-palette") and "Remplissage" not in page.inner_text("#contenu-palette")   # pas en double
+    # une seule visualisation en couleur et la heat map
+    assert page.evaluate("[...document.querySelectorAll('button.mode')].map(b => b.dataset.mode)") == ["categories", "poids"]
+    page.locator("#carte-qualite").scroll_into_view_if_needed()
+    capture_zone = os.environ.get("PALETTISEUR_CAPTURES")
+    if capture_zone:
+        page.wait_for_timeout(300)
+        page.locator("#carte-qualite").screenshot(path=str(Path(capture_zone) / "qualite.png"))
     # --- étapes et journal
     assert page.locator("button.etape").count() == 3                       # heuristique, après la VND, solution finale
     assert page.locator("#liste-journal li").count() == 4
@@ -127,7 +133,7 @@ def test_parcours_complet(app):
     page.click("button.etape >> nth=0")
     assert page.evaluate("window.palettiseur.etat.etape") == "heuristique"
     assert "heuristique" in page.inner_text("#qualite-etape").lower()                    # le tableau suit l'étape affichée
-    assert page.locator("#table-qualite tbody tr").count() == len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
+    assert page.locator("#table-qualite thead th[data-palette]").count() == len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
     assert page.locator("button.onglet").count() == 1 + len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
     capture("etape_heuristique")
     page.click("button.etape >> nth=1")
@@ -139,7 +145,7 @@ def test_parcours_complet(app):
     # --- palette 1 et modes de couleur
     page.click(".onglet[data-palette='1']")
     page.wait_for_timeout(500)
-    for mode, nom in (("carte_tous", "carte_tous"), ("carte_speciaux", None), ("poids", "heat_map"), ("categories", None)):
+    for mode, nom in (("poids", "heat_map"), ("categories", None)):
         page.click(f"button.mode[data-mode='{mode}']")
         if nom:
             capture(nom)
@@ -179,12 +185,14 @@ def test_parcours_complet(app):
     capture("fiche_palette")
     page.click("#btn-fiche-fermer")
     page.click("#btn-parametres")
-    assert page.is_visible("[data-param=temps_limite]") and page.is_visible("[data-param=iata_au_bord]")
+    assert page.is_visible("[data-param=temps_limite]") and page.is_visible("[data-param=reduction_couloir]")
     assert page.locator("[data-param=duree_recherche]").count() == 0             # un seul paramètre de temps : temps_limite
+    # retirés des paramètres : méthode d'optimisation, IATA au bord, capacité de l'avion, masse à vide
+    for retire in ("moteur", "graine", "iata_au_bord", "capacite_avion", "tare_palette"):
+        assert page.locator(f"[data-param={retire}]").count() == 0, retire
+    assert page.locator("#select-moteur").count() == 0 and "notebook" in page.inner_text("#dlg-parametres")
     assert page.is_visible("[data-param=regrouper_par_dat]") and page.is_visible("[data-param=marge_hauteur]")
     assert page.locator("[data-param=temps_limite_scip]").count() == 0 and page.locator("[data-param=mode_notebook]").count() == 0
-    assert [o.get_attribute("value") for o in page.locator("#select-moteur option").all()] == ["notebook", "heuristique"]
-    assert "CDP_5" in page.inner_text("#aide-moteur")
     # la matière d'emballage n'est plus un paramètre : elle ne change pas le placement
     assert page.locator("[data-param=charge_max_carton]").count() == 0 and page.locator("[data-param=emballages_ecrasables]").count() == 0
     assert page.locator("[data-param=derogation_couloir]").count() == 0
@@ -225,8 +233,8 @@ def test_parcours_complet(app):
     assert colis[0]["dat"] == "DAT12301531890"                           # « Cargo Nat Ref 1 » complet
     assert sum(c["classe"] == "ARME" for c in colis) == 14 and sum(c["classe"] == "SECU" for c in colis) == 10
     assert sum(c["emballage"] in ("carton", "fibre") for c in colis) == 28
-    # règles du projet en plus de celles du notebook : couloir de 14 cm, IATA sur le bord, lourd jamais sur léger
-    page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 8, reduction_couloir: 14, iata_au_bord: true, facteur_masse: 1}")
+    # règles du projet en plus de celles du notebook : couloir de 14 cm, lourd jamais sur léger
+    page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 8, reduction_couloir: 14, facteur_masse: 1}")
     page.evaluate("window.palettiseur.etat.resultat = null")           # le résultat précédent contient les mêmes numéros
     page.click("#btn-optimiser")
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
@@ -234,14 +242,14 @@ def test_parcours_complet(app):
     assert res == {"err": 0, "non": 0}
     page.click(".onglet[data-palette='ensemble']")
     capture("cargo_ensemble")
-    # chaque colis IATA est posé contre un bord et visible
+    # chaque colis IATA reste visible depuis un côté (règle du notebook)
     iata = page.evaluate("""() => window.palettiseur.etat.resultat.palettes.flatMap(p => p.placements)
-        .filter(q => window.palettiseur.etat.classes[q.colis.classe]?.iata).map(q => [q.acces_iata.length, q.bord_iata.length])""")
-    assert len(iata) == 5 and all(a > 0 and b > 0 for a, b in iata)
-    # détail d'un colis dangereux et de sa palette : bord, côté d'accès, couloir sur l'axe y du notebook
+        .filter(q => window.palettiseur.etat.classes[q.colis.classe]?.iata).map(q => q.acces_iata.length)""")
+    assert len(iata) == 5 and all(a > 0 for a in iata)
+    # détail d'un colis dangereux et de sa palette : côté d'accès, couloir sur l'axe y du notebook
     page.evaluate("window.palettiseur.selectionnerColis('0836')")
     panneau = page.inner_text("#contenu-colis")
-    assert "étiquette visible" in panneau and "posé contre le bord" in panneau and "N° de série" in panneau
+    assert "étiquette visible" in panneau and "N° de série" in panneau
     assert "DAT12301531890" in panneau
     info_palette = page.inner_text("#contenu-palette")
     assert "couloir de 14" in info_palette and "sur l'axe y" in info_palette and "274 × 196" in info_palette
@@ -346,7 +354,7 @@ def test_liste_de_colis_modifiable_avant_le_calcul(app):
     assert page.evaluate("JSON.parse(localStorage.getItem('palettiseur.colis'))[0].masse") == 18.5
 
     # après un calcul, une modification marque le résultat comme périmé
-    page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, moteur: 'heuristique', temps_limite: 1}")
+    page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 1}")
     page.evaluate("window.palettiseur.etat.colis = window.palettiseur.etat.colis.slice(0, 12).map(c => ({...c, quantite: 1}))")
     page.click("#btn-optimiser")
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
@@ -457,7 +465,7 @@ def test_plan_de_la_soute_et_emplacements_indisponibles(app):
     assert page.evaluate("window.palettiseur.etat.parametres.masse_max_rampe") == 2500
 
     # calcul : la première palette va à l'emplacement 2 (le 1 est indisponible)
-    page.evaluate("""window.palettiseur.etat.parametres = {...window.palettiseur.etat.parametres, moteur: 'heuristique', temps_limite: 1};
+    page.evaluate("""window.palettiseur.etat.parametres = {...window.palettiseur.etat.parametres, temps_limite: 1};
                      window.palettiseur.etat.colis = [{numero: 'A', longueur: 200, largeur: 200, hauteur: 120, masse: 300, classe: '', quantite: 3}]""")
     page.click("#btn-optimiser")
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
@@ -476,10 +484,10 @@ def test_calcul_en_arriere_plan_via_l_api(app):
     import time
     from palettiseur import api
     colis = [dict(numero=f"c{i}", longueur=60, largeur=40, hauteur=40, masse=30, quantite=1) for i in range(10)]
-    dem = api.demarrer_optimisation(colis, {"moteur": "heuristique", "temps_limite": 1})
+    dem = api.demarrer_optimisation(colis, {"temps_limite": 1})
     assert dem["id"] and dem["budget"] == 1
     with pytest.raises(ValueError, match="déjà en cours"):
-        api.demarrer_optimisation(colis, {"moteur": "heuristique", "temps_limite": 1})
+        api.demarrer_optimisation(colis, {"temps_limite": 1})
     phases = set()
     for _ in range(200):
         e = api.etat_optimisation(dem["id"])
@@ -488,15 +496,72 @@ def test_calcul_en_arriere_plan_via_l_api(app):
             break
         time.sleep(0.1)
     assert e["etat"] == "termine" and len(e["resultat"]["palettes"]) >= 1 and e["ecoule"] > 0
-    assert {"heuristique", "vnd"} <= phases or e["resultat"]["moteur"] == "heuristique"
+    assert phases <= set(api.LIBELLES_PHASES) and e["resultat"]["moteur"] == "notebook"     # une seule méthode : celle du notebook
     assert e["resultat"]["indicateurs"]["nombre_palettes"] == len(e["resultat"]["palettes"])
     with pytest.raises(ValueError, match="inconnu"):
         api.etat_optimisation("n'existe-pas")
     # une erreur de calcul est rendue à l'interface, sans planter le serveur
-    dem = api.demarrer_optimisation([dict(numero="x", longueur="abc")], {"moteur": "heuristique", "temps_limite": 1})
+    dem = api.demarrer_optimisation([dict(numero="x", longueur="abc")], {"temps_limite": 1})
     for _ in range(100):
         e = api.etat_optimisation(dem["id"])
         if e["etat"] != "en_cours":
             break
         time.sleep(0.1)
     assert e["etat"] in ("termine", "erreur")
+
+
+def test_palettes_identiques_ou_aux_caracteristiques_propres(app):
+    """Case « Palettes identiques » : décochée, on choisit les emplacements à modifier ; les autres gardent les
+    caractéristiques d'origine ; la rampe a les siennes. Le calcul en tient compte."""
+    page, serveur = app
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.evaluate("localStorage.clear()")
+    page.reload()
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.click("#btn-parametres")
+    assert page.is_checked("#case-identiques") and page.is_hidden("#zone-modifiees")
+    page.uncheck("#case-identiques")
+    assert page.is_visible("#zone-modifiees") and page.locator("#choix-emplacements input").count() == 9
+    assert "Aucun emplacement modifié" in page.inner_text("#champs-emplacements")
+    page.check("#choix-emplacements input[data-emplacement='1']")
+    page.check("#choix-emplacements input[data-emplacement='9']")
+    assert page.locator("#champs-emplacements .ligne-emplacement").count() == 2
+    # les champs de l'emplacement partent des caractéristiques de sa zone
+    assert page.input_value("input[data-slot='1'][data-champ-slot='masse_max']") == "4536"
+    assert page.input_value("input[data-slot='9'][data-champ-slot='masse_max']") == "3000"
+    page.fill("input[data-slot='1'][data-champ-slot='masse_max']", "900")
+    page.fill("input[data-slot='9'][data-champ-slot='hauteur_max']", "180")
+    plan = lambda n: " ".join(page.locator(f"#plan-parametres g.emplacement[data-numero='{n}']").first.text_content().split())
+    assert "900 kg max" in plan(1) and "≠" in plan(1) and "4 536" in plan(2) and "≠" not in plan(2)     # le 2 garde l'origine
+    assert "caractéristiques propres" in page.inner_text("#aide-plan")
+    # la zone rampe a ses propres caractéristiques, saisissables
+    page.fill("[data-param=masse_max_rampe]", "2800")
+    assert "2 800" in plan(8) and "2 800" not in plan(1)
+    page.click("#btn-params-ok")
+    p = page.evaluate("window.palettiseur.etat.parametres")
+    assert p["palettes_identiques"] is False and p["masse_max_rampe"] == 2800
+    assert p["emplacements_modifies"]["1"]["masse_max"] == 900 and p["emplacements_modifies"]["9"]["hauteur_max"] == 180
+    assert "2" not in p["emplacements_modifies"]
+    # recochée : les modifications sont ignorées par le calcul mais conservées dans la boîte de dialogue
+    page.click("#btn-parametres")
+    assert page.is_checked("#case-identiques") is False and page.is_checked("#choix-emplacements input[data-emplacement='1']")
+    page.check("#case-identiques")
+    assert page.is_hidden("#zone-modifiees") and "≠" not in plan(1)
+    page.uncheck("#case-identiques")
+    assert "≠" in plan(1)
+    page.click("#btn-params-annuler")
+
+    # calcul : le notebook reçoit les caractéristiques de chaque emplacement
+    page.evaluate("""window.palettiseur.etat.parametres.temps_limite = 1;
+                     window.palettiseur.etat.colis = [{numero: 'A', longueur: 100, largeur: 100, hauteur: 100, masse: 400, classe: '', quantite: 12}]""")
+    page.click("#btn-optimiser")
+    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
+    palettes = page.evaluate("window.palettiseur.etat.resultat.palettes.map(p => [p.emplacements[0], p.masse, p.masse_max])")
+    plan_calcul = page.evaluate("window.palettiseur.etat.resultat.bilan.plan_soute.map(e => [e.numero, e.masse_max, e.modifie])")
+    assert len(palettes) >= 2 and all(masse <= maxi + 1e-6 for _, masse, maxi in palettes)     # 4,8 t : plus d'une palette
+    # chaque palette a la charge maximale de son propre emplacement ; seul l'emplacement 1 (900 kg) et la rampe diffèrent
+    assert all(maxi == plan_calcul[n - 1][1] for n, _, maxi in palettes)
+    assert plan_calcul[0] == [1, 900, True] and plan_calcul[1] == [2, 4536, False] and plan_calcul[7] == [8, 2800, False]
+    assert plan_calcul[8][2] is True
+    page.evaluate("localStorage.clear()")

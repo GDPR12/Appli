@@ -8,7 +8,7 @@ import pytest
 from conftest import REGLES_PROJET
 from palettiseur import api, notebook_cdp, optimisation as opt
 from palettiseur.dat import partition
-from palettiseur.geometrie import cotes_bord, cotes_visibles
+from palettiseur.geometrie import cotes_visibles
 from palettiseur.iata import classe as classe_de, classe_application, classe_notebook, regles
 from palettiseur.modeles import Colis, Parametres
 from palettiseur.verification import verifier
@@ -37,7 +37,7 @@ def test_exemple_cdp_est_celui_du_notebook():
         classes[c.classe] = classes.get(c.classe, 0) + 1
     assert classes == {"": 25, "ARME": 14, "SECU": 10, "3": 3, "9": 1, "2.2": 1}
     assert len({c.dat for c in lot}) == 27
-    assert p.moteur == "notebook" and p.reduction_couloir == 0 and not p.iata_au_bord and p.support_minimal == 0.8
+    assert p.moteur == "notebook" and p.reduction_couloir == 0 and p.support_minimal == 0.8
     assert p.regrouper_par_dat and p.marge_hauteur == 5
 
 
@@ -147,7 +147,7 @@ def test_les_accroches_ne_restent_pas_branchees():
 
 @pytest.mark.parametrize("axe", ["y", "x"])
 def test_le_notebook_applique_les_regles_de_l_application(axe):
-    """Couloir, lourd sur léger, fragile, armes et bord des colis IATA, sur l'axe des côtés choisi."""
+    """Couloir, lourd sur léger, fragile, armes et visibilité des colis IATA, sur l'axe des côtés choisi."""
     rng = random.Random(4)
     lot = [Colis(f"C{i}", rng.randint(30, 90), rng.randint(30, 70), rng.randint(20, 60), rng.randint(5, 150),
                  emballage=rng.choice(["", "bois", "carton"]), classe=rng.choice(["", "", "", "3", "9", "ARME", "SECU"]),
@@ -157,9 +157,8 @@ def test_le_notebook_applique_les_regles_de_l_application(axe):
     assert res.moteur == "notebook" and not res.non_places and erreurs(res) == []
     for pal in res.palettes:
         for p in pal.placements:
-            if classe_de(p.colis.classe).iata:         # vraie classe IATA : bord et visibilité
-                assert set(cotes_visibles(p, pal.placements, axe)) & set(
-                    cotes_bord(p, pal.type.etendue_cotes, prm.jeu_contact, axe)), p.colis.numero
+            if classe_de(p.colis.classe).visible:         # classes IATA, armes et pièces de sécurité : visibles
+                assert cotes_visibles(p, pal.placements, axe), p.colis.numero
 
 
 def test_le_notebook_cede_la_place_au_moteur_de_l_application():
@@ -184,3 +183,39 @@ def test_conversion_des_coordonnees_selon_l_axe_des_cotes():
     assert (round(b.x1, 6), round(b.y1, 6), round(b.dx, 6), round(b.dy, 6)) == (92, 129.5, 30, 45)
     b = ctx_y.vers_chargements(brut)[0].boites[0]
     assert (round(b.x1, 6), round(b.y1, 6), round(b.dx, 6), round(b.dy, 6)) == (137 + 40 - 22.5, 112 - 30 - 15, 45, 30)
+
+
+def test_palettes_aux_caracteristiques_differentes_dans_le_notebook():
+    """Palettes non identiques : chaque emplacement donne au notebook ses propres M, L, W, H ; les autres gardent
+    celles de leur zone, et chaque palette du résultat porte le numéro de l'emplacement dont elle a les caractéristiques."""
+    lot = [Colis(f"c{i}", 100, 100, 100, 400) for i in range(7)]
+    p = Parametres(temps_limite=1, palettes_identiques=False,
+                   emplacements_modifies={1: {"masse_max": 800}, 3: {"masse_max": 500, "hauteur_max": 150}, 8: {"masse_max": 600}})
+    ctx = notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R)
+    assert [(q["M"], q["H"]) for q in ctx.palettes_nb[:9]] == [
+        (800, 2.54), (4536, 2.54), (500, 1.5)] + [(4536, 2.54)] * 4 + [(600, 2.54), (3000, 2.54)]
+    assert [ctx.slot_de[k] for k in range(1, 10)] == list(range(1, 10)) and ctx.zone_de[8] == "rampe"
+    res = opt.optimiser(lot, p)
+    assert res.moteur == "notebook" and not res.non_places and erreurs(res) == []
+    for pal in res.palettes:
+        assert pal.emplacements and pal.type.masse_max == p.type_emplacement(pal.emplacements[0]).masse_max
+        assert pal.masse <= pal.type.masse_max
+    assert len({n for pal in res.palettes for n in pal.emplacements}) == len(res.palettes)     # un emplacement par palette
+    # emplacement indisponible : les numéros des palettes suivantes sautent ce numéro
+    p2 = Parametres(temps_limite=1, emplacements_indisponibles=[1, 2])
+    res = opt.optimiser(lot[:3], p2)
+    assert [pal.emplacements for pal in res.palettes][0] == [3]
+
+
+def test_le_notebook_s_execute_sans_accroche_par_defaut():
+    """Sans règle du projet, aucune accroche n'est branchée : le code du notebook s'exécute seul (même vitesse)."""
+    lot = [Colis(f"c{i}", 60, 40, 40, 30) for i in range(6)]
+    for kw, attendu in (({}, False), ({"facteur_masse": 1}, True)):
+        p = Parametres(temps_limite=1, **kw)
+        ctx = notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R)
+        with ctx.actif():
+            assert (notebook_cdp.HOOKS.regles is not None) is attendu
+    lot[0].fragile = True
+    p = Parametres(temps_limite=1)
+    with notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R).actif():
+        assert notebook_cdp.HOOKS.regles is not None                   # un colis fragile exige la règle

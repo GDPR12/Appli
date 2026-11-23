@@ -1686,8 +1686,6 @@ def ameliorer_vnd(resultat, colis, palettes, temps_limite, afficher_logs=False):
 
 
 
-recentrer_tas_rigidement_notebook = recentrer_tas_rigidement
-
 # ======================================================================================================
 # Adaptation à l'application (ne fait pas partie du notebook)
 # ======================================================================================================
@@ -1716,9 +1714,7 @@ class Contexte:
     """Problème de l'application mis dans la forme attendue par le notebook, et conversions dans les deux sens."""
 
     def __init__(self, a_placer, params, regles):
-        from .iata import classe as classe_de
         from .geometrie import plafond_charge
-        from .optimisation import _type_rampe
         self.params, self.regles = params, regles
         self.transpose = params.axe_cotes == "x"     # le notebook voit les côtés sur y : on échange x et y sinon
         self.base = params.types_palettes()[0]
@@ -1732,23 +1728,24 @@ class Contexte:
         self.par_id = dict(zip(self.ids, self.colis))
         self.id_de = {id(c): ident for ident, c in zip(self.ids, self.colis)}
         self.plafond = {i: plafond_charge(c, params) for i, c in self.par_id.items()}
-        self.dangereux = {i: classe_de(c.classe).iata for i, c in self.par_id.items()}   # vraie classe IATA : bord exigé
+        # Les règles optionnelles de l'application (lourd sur léger, fragile) ne sont branchées que si elles servent : sans
+        # elles, le code du notebook s'exécute sans aucune accroche.
+        self.regles_actives = params.facteur_masse > 0 or any(c.fragile for c in self.colis)
         self.colis_nb = []
         for ident, c in self.par_id.items():
             l, w = (c.largeur, c.longueur) if self.transpose else (c.longueur, c.largeur)
             self.colis_nb.append({"id": ident, "m": c.masse, "l": l / 100, "w": w / 100, "h": c.hauteur / 100, "r": 1,
                                   "iata": classe_notebook(c.classe), "DAT": c.dat})
-        # Palettes : emplacements libres de la soute, puis de la rampe (charge et dimensions propres), puis des palettes
-        # de soute supplémentaires pour ne jamais manquer d'emplacement (l'application signale le dépassement ensuite).
-        self.palettes_nb, self.type_de, self.zone_de = [], {}, {}
-        rampe = _type_rampe(params, self.base)
-        zones = ["soute"] * params.places_soute + ["rampe"] * params.places_rampe
-        zones += ["soute"] * max(0, len(self.colis) - len(zones))
-        for k, zone in enumerate(zones):
-            t = rampe if zone == "rampe" else self.base
+        # Palettes : les emplacements libres de l'avion, dans l'ordre (soute puis rampe), avec les caractéristiques de
+        # chacun (celles de sa zone, ou ses caractéristiques propres si les palettes ne sont pas identiques), puis des
+        # palettes de soute supplémentaires pour ne jamais manquer d'emplacement (l'application signale le dépassement).
+        self.palettes_nb, self.type_de, self.zone_de, self.slot_de = [], {}, {}, {}
+        emplacements = [(n, params.zone_emplacement(n), params.type_emplacement(n)) for n in params.emplacements_libres()]
+        emplacements += [(0, "soute", self.base)] * max(0, len(self.colis) - len(emplacements))
+        for k, (numero, zone, t) in enumerate(emplacements):
             L, W = (t.longueur, t.largeur) if self.transpose else (t.largeur, t.longueur)
             self.palettes_nb.append({"id": k + 1, "M": t.masse_max, "L": L / 100, "W": W / 100, "H": t.hauteur_max / 100})
-            self.type_de[k + 1], self.zone_de[k + 1] = t, zone
+            self.type_de[k + 1], self.zone_de[k + 1], self.slot_de[k + 1] = t, zone, numero
 
     # ------------------------------------------------------------------ éligibilité
     @staticmethod
@@ -1761,14 +1758,9 @@ class Contexte:
         return None
 
     # ------------------------------------------------------------------ règles de l'application
-    def _jeu_bord(self) -> float:
-        """Tolérance (m) pour « posé contre un bord », légèrement inférieure à celle de l'application (0,5 cm) pour que
-        les arrondis des conversions ne fassent jamais sortir un colis du bord que le notebook juge atteint."""
-        return max(0.0, self.params.jeu_contact / 100 - 1e-7)
-
     def _regles(self, objets, palette) -> bool:
         """Règles de l'application ajoutées à celles du notebook : charge admissible des porteurs (lourd sur léger,
-        fragile) et colis dangereux (vraies classes IATA) contre un bord avec leur visibilité."""
+        fragile)."""
         niveaux: dict[int, list] = {}
         for o in objets:
             niveaux.setdefault(_niveau(o["z"] + o["h_place"] / 2), []).append(o)
@@ -1787,19 +1779,6 @@ class Contexte:
                             min(y1, s["y"] + s["w_place"] / 2) - max(y0, s["y"] - s["w_place"] / 2) > 1e-7:
                         if o["m"] > self.plafond[s["id"]] + 1e-6:
                             return False
-        if self.params.iata_au_bord:
-            jeu = self._jeu_bord()
-            for o in objets:
-                if not self.dangereux.get(o["id"]):
-                    continue
-                y0, y1 = o["y"] - o["w_place"] / 2, o["y"] + o["w_place"] / 2
-                bords = set()
-                if y0 <= -palette["W"] / 2 + jeu:
-                    bords.add("gauche")
-                if y1 >= palette["W"] / 2 - jeu:
-                    bords.add("droite")
-                if not bords & set(cotes_accessibles_iata(o, objets)):
-                    return False
         return True
 
     def _classe(self, x) -> str:
@@ -1823,7 +1802,8 @@ class Contexte:
             regrouper_par_DAT = bool(self.params.regrouper_par_dat)
             support_minimal = float(self.params.support_minimal)
             marge_hauteur = max(0.0, float(self.params.marge_hauteur)) / 100
-            HOOKS.regles, HOOKS.incompatibles = self._regles, self._incompatibles
+            HOOKS.regles = self._regles if self.regles_actives else None
+            HOOKS.incompatibles = self._incompatibles
             try:
                 yield self
             finally:
@@ -1837,7 +1817,7 @@ class Contexte:
         chs = []
         for charge in resultat["palettes"]:
             t = self.type_de[charge["id"]]
-            ch = _Chargement(t, self.zone_de[charge["id"]])
+            ch = _Chargement(t, self.zone_de[charge["id"]], None, self.slot_de.get(charge["id"], 0))
             for o in charge["colis"]:
                 c = self.par_id[o["id"]]
                 lx, ly = o["l_place"] * 100, o["w_place"] * 100
@@ -1854,41 +1834,6 @@ class Contexte:
         return chs
 
     # ------------------------------------------------------------------ phases (ordre de ``optimiser_palettes``)
-    def _recentrer(self, resultat, palettes):
-        """``recentrer_tas_rigidement`` du notebook ; avec « IATA au bord », un colis dangereux contre un bord y reste
-        (la translation sur l'axe des côtés est bornée)."""
-        if not self.params.iata_au_bord:
-            return recentrer_tas_rigidement_notebook(resultat, palettes)
-        jeu = self._jeu_bord()
-        caracteristiques = {p["id"]: p for p in palettes}
-        for charge in resultat.get("palettes", []):
-            objets = charge["colis"]
-            if not objets:
-                continue
-            palette = caracteristiques[charge["id"]]
-            masse = sum(o["m"] for o in objets)
-            cx = sum(o["m"] * o["x"] for o in objets) / masse
-            cy = sum(o["m"] * o["y"] for o in objets) / masse
-            gauche = max(-palette["L"] / 2 - o["x"] + o["l_place"] / 2 for o in objets)
-            droite = min(palette["L"] / 2 - o["x"] - o["l_place"] / 2 for o in objets)
-            bas = max(-palette["W"] / 2 - o["y"] + o["w_place"] / 2 for o in objets)
-            haut = min(palette["W"] / 2 - o["y"] - o["w_place"] / 2 for o in objets)
-            for o in objets:
-                if not self.dangereux.get(o["id"]):
-                    continue
-                y0, y1 = o["y"] - o["w_place"] / 2, o["y"] + o["w_place"] / 2
-                if y0 <= -palette["W"] / 2 + jeu:
-                    haut = min(haut, -palette["W"] / 2 + 1e-9 - y0 + 1e-9)      # reste contre le bord gauche
-                if y1 >= palette["W"] / 2 - jeu:
-                    bas = max(bas, palette["W"] / 2 - 1e-9 - y1 - 1e-9)         # ... ou contre le bord droit
-            tx = min(max(-cx, gauche), droite)
-            ty = min(max(-cy, bas), haut) if bas <= haut else 0.0
-            for o in objets:
-                o["x"] += tx
-                o["y"] += ty
-            charge["centre_masse_x"], charge["centre_masse_y"] = cx + tx, cy + ty
-        return resultat
-
     def executer(self, temps_limite, afficher_logs=False, progression=None):
         """``optimiser_palettes`` (cellule 38) : heuristique, VND, recentrage, tassement horizontal.
 
@@ -1899,7 +1844,6 @@ class Contexte:
         ``temps_limite`` est le budget commun de la VND, comme dans le notebook. ``progression(phase, budget)`` est
         appelée au début de chaque phase (``heuristique``, ``vnd``, ``recentrage``, ``tassement_horizontal``).
         """
-        global recentrer_tas_rigidement
         debut_global = perf_counter()
         palettes, colis = self.palettes_nb, self.colis_nb
         signaler = progression or (lambda phase, budget=None: None)
@@ -1936,14 +1880,10 @@ class Contexte:
             signaler("vnd", temps_limite)
             executer_phase("vnd", lambda: ameliorer_vnd(etat["resultat"], colis, palettes, temps_limite, afficher_logs))
             etapes["apres_vnd"] = deepcopy(etat["resultat"])
-            recentrer_tas_rigidement = self._recentrer           # appelé aussi par ``tasser_colis_vers_centre``
-            try:
-                signaler("recentrage", None)
-                executer_phase("recentrage", lambda: self._recentrer(etat["resultat"], palettes))
-                signaler("tassement_horizontal", None)
-                executer_phase("tassement_horizontal", lambda: tasser_colis_vers_centre(etat["resultat"], palettes))
-            finally:
-                recentrer_tas_rigidement = recentrer_tas_rigidement_notebook
+            signaler("recentrage", None)
+            executer_phase("recentrage", lambda: recentrer_tas_rigidement(etat["resultat"], palettes))
+            signaler("tassement_horizontal", None)
+            executer_phase("tassement_horizontal", lambda: tasser_colis_vers_centre(etat["resultat"], palettes))
             resultat = etat["resultat"]
             partition = partition_DAT(colis)
             groupes_par_dat: dict = {}

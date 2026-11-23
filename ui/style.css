@@ -239,23 +239,22 @@ body.redimensionnement canvas { pointer-events: none; }
 @keyframes va-et-vient { from { margin-left: 0; } to { margin-left: 60%; } }
 .chargement p { margin: 0; text-align: center; max-width: 360px; }
 
-/* ---- Panneau de qualité des palettes ---- */
-.panneau-qualite { flex: 0 0 auto; height: 180px; min-height: 0; overflow: auto; padding: 8px 12px; background: #fafbfc; }
-.entete-qualite { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.entete-qualite h2 { margin: 0 0 6px; }
+/* ---- Qualité des palettes : carte en bas de la colonne de droite, une colonne par palette ---- */
 .resume-qualite { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--primaire); }
+#carte-qualite h2 { margin-bottom: 4px; }
+#table-qualite { width: auto; min-width: 100%; }
 #table-qualite th, #table-qualite td { padding: 4px 8px; text-align: right; }
-#table-qualite th:first-child, #table-qualite td:first-child { text-align: left; }
-#table-qualite tbody tr { cursor: pointer; }
-#table-qualite tbody tr:hover { background: #f5f8fd; }
-#table-qualite tbody tr.selectionnee { background: #e3edfb; }
-#table-qualite td.faible { color: var(--alerte); font-weight: 600; }
-#table-qualite td .mini-barre { display: inline-block; width: 40px; height: 5px; margin-left: 6px; background: #e6eaf0; border-radius: 3px; vertical-align: middle; overflow: hidden; }
+#table-qualite thead th[data-palette] { cursor: pointer; }
+#table-qualite tbody th { text-align: left; font-weight: 500; position: static; background: transparent; white-space: normal; min-width: 110px; }
+#table-qualite thead th:first-child { position: static; }
+#table-qualite td { cursor: pointer; }
+#table-qualite .selectionnee { background: #e3edfb; }
+#table-qualite td .mini-barre { display: block; width: 100%; min-width: 34px; height: 4px; margin: 2px 0 0 auto; background: #e6eaf0; border-radius: 3px; overflow: hidden; }
 #table-qualite td .mini-barre i { display: block; height: 100%; background: var(--primaire); }
-#qualite-etapes { margin-top: 6px; }
+#qualite-etapes { margin-top: 6px; overflow-x: auto; }
 #qualite-etapes table { width: auto; font-size: 11px; }
-#qualite-etapes th, #qualite-etapes td { padding: 3px 8px; text-align: right; }
-#qualite-etapes th:first-child, #qualite-etapes td:first-child { text-align: left; }
+#qualite-etapes th, #qualite-etapes td { padding: 3px 6px; text-align: right; }
+#qualite-etapes th:first-child, #qualite-etapes td:first-child { text-align: left; white-space: normal; }
 #qualite-etapes tr.actif td { background: #e3edfb; font-weight: 600; }
 
 /* ---- Paramètres : emplacements et plan de la soute ---- */
@@ -298,10 +297,18 @@ svg.plan-soute.compact .emplacement.occupe .masse { display: none; }
 svg.plan-soute.compact .sieges { display: none; }
 svg.plan-soute.compact .legende-plan { font-size: 20px; }
 svg.plan-soute.compact .emplacement.indisponible .croix { stroke-width: 5; }
-.panneau-qualite.reduit .table-defilante, .panneau-qualite.reduit #qualite-legende, .panneau-qualite.reduit #qualite-etapes { display: none; }
-.bouton-reduire { margin-left: auto; }
 
-/* Colonne du centre : les barres du haut ne s'écrasent jamais ; la vue 3D et le tableau de qualité se partagent le reste */
+/* Colonne du centre : les barres du haut ne s'écrasent jamais, seule la vue 3D se réduit */
 .centre > .onglets, .centre > .barre-etapes, .centre > .barre-vue, .centre > .legende { flex-shrink: 0; }
-.centre > #vue3d { min-height: 160px; }
-.centre > .panneau-qualite { flex-shrink: 1; min-height: 60px; max-height: 100%; }
+.centre > #vue3d { min-height: 200px; }
+
+/* ---- Palettes aux caractéristiques propres ---- */
+.zone-modifiees { margin-top: 10px; background: #f6f3fb; border-color: #d8cdee; }
+.choix-emplacements { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.choix-emplacements label.case { margin: 0; padding: 3px 8px; border: 1px solid var(--bordure); border-radius: 12px; background: #fff; }
+.choix-emplacements label.case.rampe { border-color: #ecd2a4; background: #fff8ec; }
+.ligne-emplacement { display: grid; grid-template-columns: 110px repeat(4, minmax(60px, 1fr)); gap: 8px; align-items: end; margin-bottom: 6px; }
+.ligne-emplacement label { margin: 0; }
+svg.plan-soute .emplacement.modifie .cadre { stroke: #7c3aed; stroke-width: 3; }
+svg.plan-soute .marque-modifie { font: 700 16px "Segoe UI", Arial, sans-serif; fill: #7c3aed; }
+svg.plan-soute.compact .marque-modifie { font-size: 28px; }

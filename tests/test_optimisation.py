@@ -26,7 +26,7 @@ def erreurs(resultat):
 @pytest.mark.parametrize("regles", [{}, REGLES_PROJET], ids=["notebook", "projet"])
 @pytest.mark.parametrize("graine", [1, 2, 3])
 def test_plan_sans_erreur(graine, regles):
-    r = optimiser(colis_aleatoires(40, graine), Parametres(moteur="heuristique", temps_limite=1.0, graine=graine, **regles))
+    r = optimiser(colis_aleatoires(40, graine), Parametres(moteur="heuristique", temps_limite=1.0, **regles))
     assert not r.non_places
     assert sum(len(p.placements) for p in r.palettes) == 40
     assert erreurs(r) == []
@@ -97,10 +97,10 @@ def test_capacite_masse_palette():
 
 
 @pytest.mark.parametrize("axe", ["y", "x"])
-def test_colis_iata_visibles_et_sur_le_bord_a_chaque_etape(axe):
-    """Règle du notebook sur l'axe des côtés (y par défaut) : chaque colis dangereux est visible depuis un côté ET posé
-    contre ce bord, à chaque étape du calcul."""
-    from palettiseur.geometrie import cotes_bord, cotes_visibles
+def test_colis_iata_visibles_a_chaque_etape(axe):
+    """Règle du notebook sur l'axe des côtés (y par défaut) : chaque colis dangereux reste visible depuis un côté, à
+    chaque étape du calcul."""
+    from palettiseur.geometrie import cotes_visibles
     from palettiseur.iata import classe as classe_de
     colis = [Colis(f"d{i}", 40, 40, 40, 30, classe=c) for i, c in enumerate(["3", "3", "9", "2.2", "8"])]
     colis += [Colis(f"o{i}", 50, 40, 40, 30) for i in range(30)]
@@ -111,16 +111,14 @@ def test_colis_iata_visibles_et_sur_le_bord_a_chaque_etape(axe):
             assert pal.type.axe_cotes == axe
             for p in pal.placements:
                 if classe_de(p.colis.classe).iata:
-                    visibles = cotes_visibles(p, pal.placements, axe)
-                    bords = cotes_bord(p, pal.type.etendue_cotes, params.jeu_contact, axe)
-                    assert set(visibles) & set(bords), (etape.cle, p.colis.numero, visibles, bords)
+                    assert cotes_visibles(p, pal.placements, axe), (etape.cle, p.colis.numero)
     assert erreurs(r) == []
 
 
 @pytest.mark.parametrize("axe,largeur,longueur", [("y", 274, 196), ("x", 246, 224)])
 def test_aucun_colis_ne_deborde_dans_le_couloir(axe, largeur, longueur):
     """Le couloir de 14 cm de chaque côté réduit l'axe des côtés (y : 224 -> 196 cm, x : 274 -> 246 cm)."""
-    r = optimiser(colis_aleatoires(40, 5), Parametres(moteur="heuristique", temps_limite=0.8, graine=5, axe_cotes=axe, **REGLES_PROJET))
+    r = optimiser(colis_aleatoires(40, 5), Parametres(moteur="heuristique", temps_limite=0.8, axe_cotes=axe, **REGLES_PROJET))
     for pal in r.palettes:
         assert pal.type.largeur == largeur and pal.type.longueur == longueur * pal.type.positions - (
             28 * (pal.type.positions - 1) if axe == "y" else 0)
@@ -177,7 +175,7 @@ def test_des_colis_en_carton_peuvent_porter_d_autres_colis():
 def test_aucun_colis_isole():
     """Règle du projet : un colis ne reste jamais seul à l'écart des autres sur sa palette."""
     from palettiseur.geometrie import en_contact
-    r = optimiser(colis_aleatoires(40, 4, speciaux=False), Parametres(moteur="heuristique", temps_limite=1.0, graine=4))
+    r = optimiser(colis_aleatoires(40, 4, speciaux=False), Parametres(moteur="heuristique", temps_limite=1.0))
     for pal in r.palettes:
         if len(pal.placements) < 2:
             continue
@@ -215,7 +213,7 @@ def test_rampe_apres_soute():
     zones = [p.zone for p in r.palettes]
     assert zones.count("rampe") == 2 and zones[:7] == ["soute"] * 7
     # les palettes rampe respectent 3 t brut
-    assert all(p.masse <= Parametres().masse_nette_max_rampe for p in r.palettes if p.zone == "rampe")
+    assert all(p.masse <= Parametres().masse_max_rampe for p in r.palettes if p.zone == "rampe")
 
 
 def test_liste_vide_et_saisie_invalide():

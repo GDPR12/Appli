@@ -20,7 +20,9 @@ const etat = {
   perime: false,         // la liste ou les paramètres ont changé depuis le dernier calcul
 };
 let brouillonIndispo = new Set();   // emplacements déclarés indisponibles dans la boîte de dialogue des paramètres
-const PARAMETRES_OBSOLETES = ['derogation_couloir', 'duree_recherche', 'emballages_ecrasables', 'charge_max_carton'];
+let brouillonModifies = {};         // emplacements aux caractéristiques propres : numéro -> {masse_max, largeur, longueur, hauteur_max}
+const PARAMETRES_OBSOLETES = ['derogation_couloir', 'duree_recherche', 'emballages_ecrasables', 'charge_max_carton',
+  'iata_au_bord', 'tare_palette', 'capacite_avion', 'graine', 'moteur'];
 
 let vue = null;
 
@@ -152,9 +154,7 @@ function majAideClasse() {
   if (!code || !cl) { aide.textContent = 'Colis ordinaire : aucune contrainte de séparation.'; return; }
   const incomp = (etat.config.incompatibilites[code] || []);
   let txt = cl.description ? cl.description + ' ' : '';
-  if (cl.iata) txt += etat.parametres.iata_au_bord
-    ? 'Étiquette IATA : le colis est posé contre l\'un des deux bords côté couloir et reste visible depuis ce bord. '
-    : 'Étiquette IATA : le colis reste visible depuis au moins un des deux côtés de la palette. ';
+  if (cl.iata) txt += 'Étiquette IATA : le colis reste visible depuis au moins un des deux côtés de la palette. ';
   txt += incomp.length ? `Jamais sur la même palette que : ${incomp.join(', ')}.` : 'Compatible avec toutes les autres classes.';
   aide.textContent = txt;
 }
@@ -333,9 +333,10 @@ function ouvrirParametres() {
     else el.value = v;
   }
   brouillonIndispo = new Set((etat.parametres.emplacements_indisponibles || []).map(Number));
+  brouillonModifies = JSON.parse(JSON.stringify(etat.parametres.emplacements_modifies || {}));
   majAidePassagers();
-  majAideMoteur();
   majAideLargeurUtile();
+  majZoneModifiees();
   majPlanParametres();
   $('#dlg-parametres').showModal();
 }
@@ -349,6 +350,7 @@ function lireParametres() {
     else p[k] = parseFloat(el.value);
   }
   p.emplacements_indisponibles = [...brouillonIndispo].sort((a, b) => a - b);
+  p.emplacements_modifies = brouillonModifies;
   return p;
 }
 function majAideLargeurUtile() {
@@ -368,22 +370,12 @@ function majAidePassagers() {
   $('#aide-passagers').textContent = pax > 116 ? 'Plus de 116 passagers : aucun emplacement de palette (version tout passagers).'
     : `Version A400M : ${positions} emplacement(s) de palette au plus pour ${pax} passager(s) ; les sièges prennent les emplacements de l'avant.`;
 }
-function majAideMoteur() {
-  const code = $('#select-moteur').value;
-  const m = etat.config.moteurs.find((x) => x.code === code);
-  $('#aide-moteur').textContent = !m ? '' : m.code === 'notebook'
-    ? 'Le code de CDP_5 exécuté tel quel : cinq essais d\'heuristique, puis la VND (transferts, replacements, échanges) pendant le budget indiqué, puis recentrage et tassement horizontal, avec un contrôle indépendant après chaque phase. Indisponible avec BIPAL / TRIPAL ou au-delà de 150 colis : le moteur rapide prend alors le relais.'
-    : 'Réimplémentation rapide de l\'application : heuristique multi-départ, fusion, tassement vertical, recentrage et tassement horizontal. Chaque phase de recherche peut utiliser le budget de calcul, mais s\'arrête dès que plus rien ne s\'améliore ; pas de regroupement par DAT.';
-}
-function remplirSelectMoteur() {
-  const sel = $('#select-moteur');
-  sel.innerHTML = '';
-  for (const m of etat.config.moteurs) {
-    const o = document.createElement('option');
-    o.value = m.code; o.textContent = m.libelle + (m.disponible ? '' : ' — non installé');
-    o.disabled = !m.disponible;
-    sel.appendChild(o);
-  }
+/** Caractéristiques de la zone d'un emplacement, d'après les champs de la boîte de dialogue. */
+function valeursZone(numero) {
+  const v = (k) => parseFloat($(`[data-param=${k}]`).value) || 0;
+  return numero > (etat.parametres.positions_soute || 7)
+    ? { masse_max: v('masse_max_rampe'), largeur: v('largeur_rampe'), longueur: v('longueur_rampe'), hauteur_max: v('hauteur_max_rampe') }
+    : { masse_max: v('masse_max_soute'), largeur: v('largeur_palette'), longueur: v('longueur_palette'), hauteur_max: v('hauteur_max') };
 }
 /** Plan de la soute dans la boîte de dialogue : reflète les valeurs en cours de saisie. */
 function majPlanParametres() {
@@ -393,18 +385,51 @@ function majPlanParametres() {
   const libres = emps.filter((e) => e.etat === 'libre');
   const nS = libres.filter((e) => e.zone === 'soute').length, nR = libres.filter((e) => e.zone === 'rampe').length;
   const indispo = emps.filter((e) => e.etat === 'indisponible').length, sieges = emps.filter((e) => e.etat === 'passagers').length;
-  $('#aide-plan').textContent = `${libres.length} emplacement(s) libre(s) : ${nS} en soute (jusqu'à ${nombre(Number(p.masse_max_soute) - (Number(p.tare_palette) || 0))} kg) et ${nR} sur la rampe (jusqu'à ${nombre(Number(p.masse_max_rampe) - (Number(p.tare_palette) || 0))} kg).`
-    + (indispo ? ` ${indispo} indisponible(s).` : '') + (sieges ? ` ${sieges} pris par les sièges des passagers.` : '');
+  const modifies = emps.filter((e) => e.modifie).length;
+  $('#aide-plan').textContent = `${libres.length} emplacement(s) libre(s) : ${nS} en soute et ${nR} sur la rampe.`
+    + (indispo ? ` ${indispo} indisponible(s).` : '') + (sieges ? ` ${sieges} pris par les sièges des passagers.` : '')
+    + (modifies ? ` ${modifies} emplacement(s) aux caractéristiques propres (≠).` : '');
 }
 function basculerEmplacement(e) {
   if (e.etat === 'passagers') { notifier('Cet emplacement est pris par les sièges : réduisez le nombre de passagers pour le libérer.'); return; }
   if (brouillonIndispo.has(e.numero)) brouillonIndispo.delete(e.numero); else brouillonIndispo.add(e.numero);
   majPlanParametres();
 }
+/** « Palettes identiques » : décochée, on choisit les emplacements dont on modifie les caractéristiques. */
+function majZoneModifiees() {
+  const identiques = $('#case-identiques').checked;
+  const zone = $('#zone-modifiees');
+  zone.hidden = identiques;
+  if (identiques) return;
+  const total = (etat.parametres.positions_soute || 7) + (etat.parametres.positions_rampe || 2);
+  $('#choix-emplacements').innerHTML = Array.from({ length: total }, (_, k) => k + 1).map((n) => {
+    const rampe = n > (etat.parametres.positions_soute || 7);
+    return `<label class="case choix${rampe ? ' rampe' : ''}" title="Emplacement ${n} (${rampe ? 'rampe' : 'soute'})"><input type="checkbox" data-emplacement="${n}"${brouillonModifies[n] ? ' checked' : ''}> ${n}</label>`;
+  }).join('');
+  const modifies = Object.keys(brouillonModifies).map(Number).sort((a, b) => a - b);
+  const champ = (n, cle, lib, v) => `<label>${lib}<input type="number" step="any" min="0" data-slot="${n}" data-champ-slot="${cle}" value="${v ?? ''}"></label>`;
+  $('#champs-emplacements').innerHTML = modifies.length ? modifies.map((n) => {
+    const m = brouillonModifies[n];
+    return `<div class="ligne-emplacement"><strong>Emplacement ${n}</strong>
+      ${champ(n, 'masse_max', 'Charge max (kg)', m.masse_max)}${champ(n, 'largeur', 'L (cm)', m.largeur)}${champ(n, 'longueur', 'W (cm)', m.longueur)}${champ(n, 'hauteur_max', 'H (cm)', m.hauteur_max)}</div>`;
+  }).join('') : '<p class="aide">Aucun emplacement modifié : tous gardent les caractéristiques de leur zone.</p>';
+}
+function surChoixEmplacement(e) {
+  const n = e.target.dataset.emplacement;
+  if (!n) return;
+  if (e.target.checked) brouillonModifies[n] = valeursZone(Number(n)); else delete brouillonModifies[n];
+  majZoneModifiees();
+  majPlanParametres();
+}
+function surChampEmplacement(e) {
+  const n = e.target.dataset.slot, cle = e.target.dataset.champSlot;
+  if (!n || !cle || !brouillonModifies[n]) return;
+  brouillonModifies[n][cle] = parseFloat(e.target.value);
+  if (Number.isNaN(brouillonModifies[n][cle])) delete brouillonModifies[n][cle];
+}
 function appliquerReglesProjet() {
   const champ = (k) => $(`[data-param=${k}]`);
   champ('reduction_couloir').value = 14;
-  champ('iata_au_bord').checked = true;
   champ('facteur_masse').value = 1;
   majAideLargeurUtile();
 }
@@ -558,7 +583,7 @@ function afficherVue() {
   $('#message-vue').hidden = !!(res && res.palettes.length);
   if (!res) return;
   vue.afficherPalettes(palettesAffichees(), {
-    classes: etat.classes, couleursCarte: res.couleurs_carte, heat: res.heat_map,
+    classes: etat.classes, heat: res.heat_map,
     largeurPhysique: res.parametres.largeur_palette,
   });
   vue.setMode(etat.mode);
@@ -579,12 +604,6 @@ function afficherLegende() {
       <span class="item aide">Couleur proportionnelle à la masse du colis (échelle commune à toutes les palettes).</span>`;
     return;
   }
-  if (etat.mode === 'carte_tous' || etat.mode === 'carte_speciaux') {
-    const n = etat.mode === 'carte_tous' ? 'tous les colis' : 'les colis spéciaux';
-    zone.innerHTML = `<span class="item"><strong>Coloriage de carte</strong></span><span class="item aide">Deux colis en contact n'ont jamais la même couleur (algorithme DSatur sur le graphe de contact, appliqué à ${n}).</span>`
-      + (etat.mode === 'carte_speciaux' ? `<span class="item"><span class="puce" style="background:#b8c2cc"></span>ordinaire</span>` : '');
-    return;
-  }
   const present = new Set();
   for (const p of pals) for (const pl of p.placements) present.add(pl.colis.classe || '');
   const items = [...present].sort().map((code) => {
@@ -599,18 +618,15 @@ function afficherBilan() {
   const zone = $('#grille-bilan');
   const ligne = (cle, valeur, classe = '') => `<div class="cle">${cle}</div><div class="valeur ${classe}">${valeur}</div>`;
   const posOk = b.positions_utilisees <= b.positions_disponibles;
-  const masseOk = b.masse_totale_brute <= b.capacite_avion;
   zone.innerHTML = [
     ligne('Palettes', `${b.nombre_palettes} <span class="aide">(${b.palettes_soute} soute, ${b.palettes_rampe} rampe)</span>`),
     ligne('Emplacements', `${b.positions_utilisees} / ${b.positions_disponibles}`, posOk ? 'bon' : 'mauvais'),
     ligne('Colis placés', `${b.colis_places}${b.colis_non_places ? ` <span class="mauvais">(+${b.colis_non_places} non placés)</span>` : ''}`, b.colis_non_places ? 'mauvais' : 'bon'),
     ligne('Fret (net)', `${nombre(b.masse_fret)} kg`),
-    ligne('Palettes (tare)', `${nombre(b.masse_palettes)} kg`),
     ligne(`Passagers (${b.passagers})`, `${nombre(b.masse_passagers)} kg`),
-    ligne('Charge totale', `${nombre(b.masse_totale_brute)} / ${nombre(b.capacite_avion)} kg`, masseOk ? 'bon' : 'mauvais'),
     ligne('Hauteur globale', `${nombre(b.hauteur_globale)} cm`),
     ligne('Somme des hauteurs', `${nombre(b.somme_hauteurs)} cm`),
-    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_5' : 'moteur rapide'}`),
+    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_5' : 'moteur de relais (hors notebook)'}`),
   ].join('');
   $('#boutons-export').hidden = false;
   $('#info-export').hidden = true;
@@ -624,52 +640,48 @@ function afficherBilan() {
 const formatSigne = (v, dec = 3) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
 const formatM = (v, dec = 3) => v.toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const formatPct = (v) => (100 * v).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-/** Tableau de qualité des palettes de l'étape affichée : les indicateurs de la visualisation du notebook. */
+/** Qualité des palettes de l'étape affichée (carte en bas de la colonne de droite) : les indicateurs de la
+ *  visualisation du notebook, une colonne par palette. */
 function afficherQualite() {
-  const panneau = $('#panneau-qualite');
+  const carte = $('#carte-qualite');
   const sep = $('#separateur-qualite');
   const res = donnees();
   const visible = !!(res && res.palettes.length && res.indicateurs);
-  panneau.hidden = sep.hidden = !visible;
+  carte.hidden = sep.hidden = !visible;
   if (!visible) return;
   const ind = res.indicateurs;
   const etape = (etat.resultat.etapes || []).find((e) => e.cle === etat.etape);
   $('#qualite-etape').textContent = etape ? `· ${etape.titre}` : '';
   $('#qualite-resume').textContent = `Palettes : ${ind.nombre_palettes} | Hauteur maximale : ${formatM(ind.hauteur_maximale)} m | Somme des hauteurs : ${formatM(ind.somme_hauteurs)} m`;
-  const corps = $('#table-qualite tbody');
-  corps.innerHTML = '';
-  for (const m of ind.palettes) {
-    const pal = res.palettes.find((p) => p.numero === m.palette);
-    const tr = document.createElement('tr');
-    tr.dataset.palette = m.palette;
-    tr.title = 'Afficher cette palette';
-    const barre = (v) => `<span class="mini-barre"><i style="width:${Math.min(100, 100 * v)}%"></i></span>`;
-    tr.innerHTML = `<td><strong>${m.palette}</strong> <span class="aide">${pal ? (pal.zone === 'rampe' ? 'rampe' : 'soute') : ''}</span></td>
-      <td>${pal && pal.emplacements.length ? pal.emplacements.join(', ') : '—'}</td>
-      <td>${m.nombre_colis}</td>
-      <td>${nombre(m.masse, 1)} <span class="aide">/ ${nombre(m.masse_max)}</span>${barre(m.taux_masse)}</td>
-      <td>${formatM(m.hauteur)}</td>
-      <td>${formatPct(m.compacite)}${barre(m.compacite)}</td>
-      <td>${formatPct(m.remplissage_volumique)}${barre(m.remplissage_volumique)}</td>
-      <td>${formatPct(m.taux_surface_sol)}${barre(m.taux_surface_sol)}</td>
-      <td>${formatSigne(m.centre_masse_x)}</td><td>${formatSigne(m.centre_masse_y)}</td>
-      <td>${formatM(m.decalage_horizontal)}</td>`;
-    tr.addEventListener('click', () => { etat.paletteCourante = m.palette; afficherOnglets(); afficherVue(); surlignerQualite(); });
-    corps.appendChild(tr);
-  }
+  const mesures = ind.palettes.map((m) => ({ m, pal: res.palettes.find((p) => p.numero === m.palette) }));
+  const barre = (v) => `<span class="mini-barre"><i style="width:${Math.min(100, 100 * v)}%"></i></span>`;
+  const lignes = [
+    ['Emplacement', ({ pal }) => (pal && pal.emplacements.length ? pal.emplacements.join(', ') : '—')],
+    ['Colis', ({ m }) => m.nombre_colis],
+    ['Masse (kg)', ({ m }) => `${nombre(m.masse, 1)}${barre(m.taux_masse)}`, 'sur la charge maximale de la palette'],
+    ['Hauteur (m)', ({ m }) => formatM(m.hauteur)],
+    ['Compacité (%)', ({ m }) => `${formatPct(m.compacite)}${barre(m.compacite)}`, 'volume des colis / volume de leur boîte englobante'],
+    ['Remplissage volumique (%)', ({ m }) => `${formatPct(m.remplissage_volumique)}${barre(m.remplissage_volumique)}`, 'volume des colis / volume total disponible de la palette'],
+    ['Surface au sol (%)', ({ m }) => `${formatPct(m.taux_surface_sol)}${barre(m.taux_surface_sol)}`, 'surface réellement couverte au sol, en part du plateau'],
+    ['Centre de masse x (m)', ({ m }) => formatSigne(m.centre_masse_x), 'depuis le centre du plateau'],
+    ['Centre de masse y (m)', ({ m }) => formatSigne(m.centre_masse_y), 'depuis le centre du plateau'],
+    ['Décalage horizontal (m)', ({ m }) => formatM(m.decalage_horizontal), 'distance entre le centre de masse et le centre du plateau (0 = centré)'],
+  ];
+  $('#table-qualite thead').innerHTML = `<tr><th></th>${mesures.map(({ m }) => `<th data-palette="${m.palette}" title="Afficher la palette ${m.palette}">P${m.palette}</th>`).join('')}</tr>`;
+  $('#table-qualite tbody').innerHTML = lignes.map(([lib, fn, aide]) => `<tr><th scope="row"${aide ? ` title="${echapper(aide)}"` : ''}>${echapper(lib)}</th>${mesures.map((x) => `<td data-palette="${x.m.palette}">${fn(x)}</td>`).join('')}</tr>`).join('');
   // Comparaison des états du calcul (heuristique, après la VND, solution finale)
   const etapes = (etat.resultat.etapes || []).filter((e) => e.indicateurs);
   const zone = $('#qualite-etapes');
   if (etapes.length < 2) { zone.innerHTML = ''; } else {
-    zone.innerHTML = `<table><thead><tr><th>État du calcul</th><th>Palettes</th><th>Hauteur maximale (m)</th><th>Somme des hauteurs (m)</th><th>Remplissage volumique moyen (%)</th></tr></thead><tbody>`
-      + etapes.map((e) => `<tr class="${e.cle === etat.etape ? 'actif' : ''}" data-etape="${e.cle}" style="cursor:pointer" title="Afficher cet état"><td>${echapper(e.titre)}</td><td>${e.indicateurs.nombre_palettes}</td><td>${formatM(e.indicateurs.hauteur_maximale)}</td><td>${formatM(e.indicateurs.somme_hauteurs)}</td><td>${formatPct(e.indicateurs.remplissage_moyen)}</td></tr>`).join('')
+    zone.innerHTML = `<table><thead><tr><th>État</th><th>Pal.</th><th>Haut. max (m)</th><th>Σ hauteurs (m)</th><th>Remplis. moyen (%)</th></tr></thead><tbody>`
+      + etapes.map((e) => `<tr class="${e.cle === etat.etape ? 'actif' : ''}" data-etape="${e.cle}" style="cursor:pointer" title="Afficher cet état"><td title="${echapper(e.titre)}">${{ heuristique: 'Heuristique', apres_vnd: 'Après la VND', finale: 'Finale' }[e.cle] || echapper(e.titre)}</td><td>${e.indicateurs.nombre_palettes}</td><td>${formatM(e.indicateurs.hauteur_maximale)}</td><td>${formatM(e.indicateurs.somme_hauteurs)}</td><td>${formatPct(e.indicateurs.remplissage_moyen)}</td></tr>`).join('')
       + '</tbody></table>';
     zone.querySelectorAll('tr[data-etape]').forEach((tr) => tr.addEventListener('click', () => changerEtape(tr.dataset.etape)));
   }
   surlignerQualite();
 }
 function surlignerQualite() {
-  $$('#table-qualite tbody tr').forEach((tr) => tr.classList.toggle('selectionnee', String(tr.dataset.palette) === String(etat.paletteCourante)));
+  $$('#table-qualite [data-palette]').forEach((c) => c.classList.toggle('selectionnee', String(c.dataset.palette) === String(etat.paletteCourante)));
 }
 function afficherInfoPalette(numero) {
   const zone = $('#contenu-palette');
@@ -684,19 +696,11 @@ function afficherInfoPalette(numero) {
   if (!p) return;
   const tauxMasse = p.masse / p.masse_max;
   const chips = p.classes.length ? p.classes.map(chipClasse).join(' ') : '<span class="aide">aucune matière dangereuse</span>';
-  const m = p.indicateurs;
   zone.innerHTML = `<div class="fiche-info"><dl>
     <dt>Type</dt><dd>${echapper(p.libelle_type)} · ${p.zone === 'rampe' ? '<span class="chip">rampe</span>' : 'soute'}${p.emplacements.length ? ` · emplacement ${p.emplacements.join(', ')}` : ' · <span class="danger">sans emplacement libre</span>'}</dd>
     <dt>Dimensions utiles</dt><dd>${nombre(p.largeur)} × ${nombre(p.longueur)} × ${nombre(p.hauteur_max)} cm${p.marge_x || p.marge_y ? ` <span class="aide">(plateau ${nombre(p.largeur_physique)} × ${nombre(p.longueur_physique)} cm, couloir de ${nombre(p.axe_cotes === 'x' ? p.marge_x : p.marge_y, 1)} cm de chaque côté, sur l'axe ${p.axe_cotes})</span>` : ''}</dd>
     <dt>Charge</dt><dd>${nombre(p.masse, 1)} / ${nombre(p.masse_max)} kg<div class="barre-jauge"><span class="${tauxMasse > 1 ? 'mauvais' : ''}" style="width:${Math.min(100, tauxMasse * 100)}%"></span></div></dd>
-    ${p.masse_brute !== p.masse ? `<dt>Masse brute estimée</dt><dd>${nombre(p.masse_brute, 1)} kg <span class="aide">(avec ${p.positions} palette(s) vide(s))</span></dd>` : ''}
     <dt>Colis</dt><dd>${p.nombre_colis}</dd>
-    <dt>Hauteur</dt><dd>${formatM(m.hauteur)} m</dd>
-    <dt>Compacité</dt><dd>${formatPct(m.compacite)} % <span class="aide">(volume des colis / enveloppe du tas)</span></dd>
-    <dt>Remplissage volumique</dt><dd>${formatPct(m.remplissage_volumique)} % <span class="aide">(volume des colis / volume de la palette)</span></dd>
-    <dt>Surface au sol</dt><dd>${formatPct(m.taux_surface_sol)} % du plateau · ${formatM(m.surface_sol, 2)} m²</dd>
-    <dt>Centre de masse</dt><dd>x = ${formatSigne(m.centre_masse_x)} m, y = ${formatSigne(m.centre_masse_y)} m <span class="aide">(depuis le centre du plateau)</span></dd>
-    <dt>Décalage horizontal</dt><dd>${formatM(m.decalage_horizontal)} m <span class="aide">(0 = centré)</span></dd>
     <dt>Classes présentes</dt><dd class="chips">${chips}</dd>
   </dl></div>`;
 }
@@ -729,7 +733,7 @@ function afficherInfoColis(placement, palette) {
   const nomCote = avecCouloir ? { gauche: 'couloir gauche', droite: 'couloir droit' } : { gauche: 'côté gauche', droite: 'côté droit' };
   const iataTxt = (c.classe && etat.classes[c.classe]?.iata)
     ? ((acces.length ? ` · <span style="color:var(--ok)">étiquette visible depuis le ${acces.map((a) => nomCote[a] || a).join(' et le ')}</span>` : ' · <span style="color:var(--danger)">étiquette masquée des deux côtés</span>')
-      + (etat.resultat.parametres.iata_au_bord ? (bord.length ? ` · <span style="color:var(--ok)">posé contre le bord (${bord.map((a) => nomCote[a] || a).join(' et ')})</span>` : ' · <span style="color:var(--danger)">pas posé sur le bord</span>') : ''))
+      + (bord.length ? ` · posé contre le bord (${bord.map((a) => nomCote[a] || a).join(' et ')})` : ''))
     : '';
   zone.innerHTML = `<div class="fiche-info"><dl>
     <dt>Numéro</dt><dd><strong>${echapper(c.numero)}</strong> · palette ${palette.numero}</dd>
@@ -930,7 +934,7 @@ function ouvrirFiche() {
       <div style="text-align:right"><strong>Palettisation A400M</strong><br>ETAA – transit aérien</div></div>
       <div class="resume-fiche">
         <div><div class="cle">Masse nette (kg)</div><div class="valeur">${nombre(p.masse, 1)}</div></div>
-        <div><div class="cle">Masse brute estimée (kg)</div><div class="valeur">${nombre(p.masse_brute, 1)}</div></div>
+        <div><div class="cle">Charge maximale (kg)</div><div class="valeur">${nombre(p.masse_max)}</div></div>
         <div><div class="cle">Hauteur (cm)</div><div class="valeur">${nombre(p.hauteur, 1)}</div></div>
         <div><div class="cle">Colis</div><div class="valeur">${p.nombre_colis}</div></div>
         <div><div class="cle">Compacité (%)</div><div class="valeur">${formatPct(p.indicateurs.compacite)}</div></div>
@@ -968,8 +972,6 @@ async function initialiser() {
     o.value = e.code; o.textContent = e.libelle;
     selEmb.appendChild(o);
   }
-  remplirSelectMoteur();
-  if (!etat.config.moteurs.find((m) => m.code === etat.parametres.moteur && m.disponible)) etat.parametres.moteur = 'notebook';
 
   vue = new Vue3D($('#vue3d'), {
     surSelection: (placement, palette) => {
@@ -1018,7 +1020,7 @@ async function initialiser() {
     if (!nom) return;
     if (etat.colis.length && !confirm('Remplacer la liste actuelle par cet exemple ?')) return;
     const rep = await api('/api/exemple?nom=' + encodeURIComponent(nom));
-    const garde = { moteur: etat.parametres.moteur, temps_limite: etat.parametres.temps_limite };
+    const garde = { temps_limite: etat.parametres.temps_limite };
     etat.parametres = { ...etat.config.parametres, ...garde, ...(rep.parametres || {}) };
     etat.colis = rep.colis; sauvegarderLocal(); marquerPerime(); afficherListe(); reinitialiserFormulaire();
     notifier(`${rep.titre} : ${rep.colis.length} ligne(s) chargée(s)` + (rep.parametres ? ' avec les paramètres du notebook' : '')
@@ -1032,10 +1034,11 @@ async function initialiser() {
   $('#btn-enregistrer').addEventListener('click', () => exporter('projet'));
   $('#btn-exporter-colis').addEventListener('click', () => exporter('colis_csv'));
   $('#btn-optimiser').addEventListener('click', optimiser);
-  $('#btn-reduire-qualite').addEventListener('click', () => {
-    const p = $('#panneau-qualite');
-    const reduit = p.classList.toggle('reduit');
-    $('#btn-reduire-qualite').textContent = reduit ? 'Agrandir ▴' : 'Réduire ▾';
+  $('#table-qualite').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-palette]');
+    if (!c) return;
+    etat.paletteCourante = parseInt(c.dataset.palette, 10);
+    afficherOnglets(); afficherVue(); surlignerQualite();
   });
   $('#btn-plan-csv').addEventListener('click', () => exporter('plan_csv', { contenu: planCsv() }));
   $('#btn-plan-json').addEventListener('click', () => exporter('plan_json', { resultat: etat.resultat }));
@@ -1049,7 +1052,9 @@ async function initialiser() {
   $('#btn-params-defaut').addEventListener('click', () => { etat.parametres = { ...etat.config.parametres }; ouvrirParametres(); });
   $('#btn-regles-projet').addEventListener('click', appliquerReglesProjet);
   $('#form-parametres').addEventListener('input', () => { majAidePassagers(); majAideLargeurUtile(); majPlanParametres(); });
-  $('#select-moteur').addEventListener('change', majAideMoteur);
+  $('#case-identiques').addEventListener('change', () => { majZoneModifiees(); majPlanParametres(); });
+  $('#choix-emplacements').addEventListener('change', surChoixEmplacement);
+  $('#champs-emplacements').addEventListener('input', surChampEmplacement);
   $('#form-parametres').addEventListener('submit', (e) => {
     e.preventDefault();
     etat.parametres = lireParametres();

@@ -119,18 +119,6 @@ def cotes_bord(p: Placement, etendue: float, jeu: float, axe: str = "y") -> tupl
     return tuple(cotes)
 
 
-def iata_en_regle(p: Placement, autres: list[Placement], etendue: float, params: Parametres,
-                  axe: str = "y") -> bool:
-    """Un colis dangereux est visible d'au moins un côté ; avec ``iata_au_bord`` il est de plus posé contre un bord et
-    visible depuis ce bord-là."""
-    visibles = cotes_visibles(p, autres, axe)
-    if not visibles:
-        return False
-    if params.iata_au_bord:
-        return any(c in visibles for c in cotes_bord(p, etendue, params.jeu_contact, axe))
-    return True
-
-
 def plafond_charge(colis: Colis, params: Parametres) -> float:
     """Masse maximale (kg) d'un colis posé directement sur ``colis``.
 

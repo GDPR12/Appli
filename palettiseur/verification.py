@@ -13,7 +13,7 @@ from itertools import combinations
 
 from . import avion
 from .dat import partition as dat_partition
-from .geometrie import cotes_bord, cotes_visibles, en_contact, orientations, se_chevauchent, supports, taux_support
+from .geometrie import cotes_visibles, en_contact, orientations, se_chevauchent, supports, taux_support
 from .iata import ReglesSeparation, classe as classe_de, regles as regles_par_defaut
 from .modeles import Palette, Parametres, Resultat
 
@@ -66,17 +66,13 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
                 msgs.append(Message("erreur", "fragile", f"Colis {c.numero} est posé sur le colis fragile "
                                     f"{q.colis.numero}.", n, [c.numero, q.colis.numero]))
         # Colis à étiquette (classes IATA, armes A, pièces de sécurité B) : visible depuis un côté (règle du notebook
-        # sur l'axe des côtés) ; les vraies classes IATA sont de plus posées contre ce bord.
+        # sur l'axe des côtés).
         if classe_de(c.classe).visible:
             axe = pal.type.axe_cotes
             visibles = cotes_visibles(p, pls, axe)
             if not visibles:
                 msgs.append(Message("erreur", "iata_acces", f"Colis {c.numero} (étiquette {c.classe}) est masqué des "
                                     "deux côtés par d'autres colis : étiquette non visible.", n, [c.numero]))
-            elif params.iata_au_bord and classe_de(c.classe).iata and not any(
-                    cote in visibles for cote in cotes_bord(p, pal.type.etendue_cotes, jeu, axe)):
-                msgs.append(Message("erreur", "iata_bord", f"Colis {c.numero} (étiquette {c.classe}) n'est pas posé "
-                                    "contre un bord du couloir : étiquette non accessible.", n, [c.numero]))
         # Colis isolé : aucun contact avec les autres colis (le projet l'interdit)
         if len(pls) > 1 and not any(en_contact(p, q, jeu) for q in pls if q is not p):
             msgs.append(Message("avertissement", "isole", f"Colis {c.numero} isolé : il ne touche aucun autre colis "
@@ -107,14 +103,6 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
     for avert, numeros in notes.items():
         msgs.append(Message("avertissement", "iata_note", f"Palette {n}, colis {', '.join(numeros)} : {avert}",
                             n, numeros))
-    # Rampe
-    if pal.zone == "rampe":
-        if pal.masse > params.masse_nette_max_rampe + 1e-6:
-            msgs.append(Message("avertissement", "rampe_masse", f"Palette {n} prévue sur la rampe : masse nette "
-                                f"{pal.masse:g} kg > {params.masse_nette_max_rampe:g} kg autorisés (3 t brut).", n))
-        if pal.hauteur > params.hauteur_max_rampe + 1e-6:
-            msgs.append(Message("avertissement", "rampe_hauteur", f"Palette {n} prévue sur la rampe : hauteur "
-                                f"{pal.hauteur:g} cm > {params.hauteur_max_rampe:g} cm.", n))
     # Répartition du poids sur la surface (préférence)
     if pls and pal.taux_occupation_sol() < 0.5 and pal.hauteur > 0 and len(pls) > 2:
         msgs.append(Message("avertissement", "surface", f"Palette {n} : seulement {pal.taux_occupation_sol():.0%} "
@@ -158,10 +146,8 @@ def verifier(resultat: Resultat, regles: ReglesSeparation | None = None) -> list
     bilan = avion.bilan(resultat)
     if bilan["positions_utilisees"] > bilan["positions_disponibles"]:
         msgs.append(Message("erreur", "positions", f"{bilan['positions_utilisees']} emplacements nécessaires pour "
-                            f"{bilan['positions_disponibles']} disponibles avec {params.passagers} passagers."))
-    if bilan["masse_totale_brute"] > params.capacite_avion:
-        msgs.append(Message("erreur", "capacite", f"Charge totale {bilan['masse_totale_brute']:.0f} kg (fret + palettes"
-                            f" + passagers) > capacité indicative {params.capacite_avion:.0f} kg."))
+                            f"{bilan['positions_disponibles']} libres (passagers : {params.passagers}, emplacements "
+                            f"déclarés indisponibles : {len(params.emplacements_marques())})."))
     # Palettes contenant des classes à séparer entre elles dans l'avion (information mécanicien navigant)
     for a, b in combinations(resultat.palettes, 2):
         paires = [f"{ca} / {cb}" for ca in sorted(a.classes) for cb in sorted(b.classes)

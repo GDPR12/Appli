@@ -16,8 +16,8 @@ la place avec ``axe_cotes="x"``.
 
 Paramètres par défaut : ceux de la cellule 2 du notebook (``regrouper_par_DAT``, ``temps_limite``, ``support_minimal``,
 ``marge_hauteur`` et les palettes : 7 emplacements en soute de 4 536 kg et 2 sur la rampe de 3 000 kg, tous de
-2,74 x 2,24 x 2,54 m). Les règles propres à l'application (couloir, IATA au bord, lourd sur léger) sont
-désactivées par défaut : l'application donne alors le même résultat que le notebook.
+2,74 x 2,24 x 2,54 m). Les règles propres à l'application (couloir, lourd sur léger) sont désactivées par défaut :
+l'application donne alors le même résultat que le notebook.
 
 Règle IATA (notebook CDP_3) : un colis dangereux reste visible depuis l'un des deux côtés, c'est-à-dire qu'aucun autre
 colis ne le masque de ce côté (projections qui se chevauchent sur les deux autres axes et colis qui le dépasse).
@@ -223,7 +223,7 @@ class Palette:
         sol = sum(p.base for p in self.placements if p.z <= 1e-6)
         return min(1.0, sol / self.type.surface)
 
-    def vers_dict(self, tare: float = 0.0, largeur_physique: float | None = None,
+    def vers_dict(self, largeur_physique: float | None = None,
                   longueur_physique: float | None = None) -> dict[str, Any]:
         """Résumé sérialisable. ``largeur_physique`` et ``longueur_physique`` : dimensions du plateau (274 cm et
         224 cm par emplacement) ; l'écart avec la zone utile donne le passage laissé de chaque côté du couloir."""
@@ -247,7 +247,6 @@ class Palette:
             "zone": self.zone,
             "emplacements": list(self.emplacements),
             "masse": round(self.masse, 1),
-            "masse_brute": round(self.masse + tare * self.type.positions, 1),
             "hauteur": round(self.hauteur, 1),
             "nombre_colis": len(self.placements),
             "classes": sorted(self.classes),
@@ -285,13 +284,16 @@ class Parametres:
     positions_soute: int = 7
     positions_rampe: int = 2
     emplacements_indisponibles: list = field(default_factory=list)   # numéros (1 à 9) des emplacements non utilisables
+    # Palettes identiques : tous les emplacements d'une zone ont les caractéristiques de la zone. Sinon, ceux de
+    # ``emplacements_modifies`` (numéro -> {masse_max, largeur, longueur, hauteur_max}) ont les leurs ; les autres gardent
+    # celles de leur zone.
+    palettes_identiques: bool = True
+    emplacements_modifies: dict = field(default_factory=dict)
 
     # ---- Règles propres à l'application (désactivées par défaut : le notebook ne les connaît pas) -----------------
     reduction_couloir: float = 0.0       # cm laissés libres de chaque côté (14 dans le projet) ; 0 = pas de couloir
     axe_cotes: str = "y"                 # axe des côtés (couloir et accès IATA) : "y" comme le notebook, ou "x"
-    iata_au_bord: bool = False           # colis IATA contre un bord côté couloir (en plus de la règle de visibilité)
     facteur_masse: float = 0.0           # un colis posé doit avoir masse <= facteur x masse du support ; 0 = pas de règle
-    tare_palette: float = 0.0            # kg, masse à vide d'une palette (130 kg pour une HCU-6/E) retirée de la charge
     autoriser_bipal: bool = True         # formats pour les colis plus grands qu'une palette (hors notebook)
     autoriser_tripal: bool = True
     jeu_contact: float = 0.5             # cm, tolérance pour considérer deux faces en contact
@@ -300,11 +302,11 @@ class Parametres:
     passagers: int = 0
     masse_passager: float = 90.0
     masse_bagages: float = 40.0          # 2 x 20 kg
-    capacite_avion: float = 30000.0      # kg, charge marchande approximative
 
-    # ---- Algorithme ---------------------------------------------------------------------------------------------
-    moteur: str = "notebook"             # "notebook" : code de CDP_5 ; "heuristique" : moteur rapide de l'application
-    graine: int = 0
+    # ---- Usage interne -----------------------------------------------------------------------------------------
+    # La méthode d'optimisation est celle du notebook : ce champ n'est pas un paramètre (il n'est ni affiché ni lu dans
+    # un projet enregistré) ; seuls les tests l'utilisent pour exercer le moteur de relais de l'application.
+    moteur: str = "notebook"
 
     # ---- Emplacements de l'avion ----------------------------------------------------------------------------------
     def numeros_emplacements(self, zone: str | None = None) -> list[int]:
@@ -376,27 +378,19 @@ class Parametres:
         deux extrémités de l'ensemble."""
         return max(0.0, positions * self.longueur_palette - self._reduction("y"))
 
-    @property
-    def masse_nette_max_soute(self) -> float:
-        return max(0.0, self.masse_max_soute - self.tare_palette)
-
-    @property
-    def masse_nette_max_rampe(self) -> float:
-        return max(0.0, self.masse_max_rampe - self.tare_palette)
-
     def types_palettes(self) -> list[TypePalette]:
         """Les formats de palette disponibles en soute, du plus petit au plus grand."""
         axe = "x" if self.axe_cotes == "x" else "y"
         formats = [TypePalette("10K", "Palette 10k", self.largeur_utile, self.longueur_utile_pour(1),
-                               self.hauteur_max, self.masse_nette_max_soute, 1, axe)]
+                               self.hauteur_max, self.masse_max_soute, 1, axe)]
         if self.autoriser_bipal:
             formats.append(TypePalette("BIPAL", "BIPAL (2 palettes accouplées)", self.largeur_utile,
                                        self.longueur_utile_pour(2), self.hauteur_max,
-                                       2 * self.masse_nette_max_soute, 2, axe))
+                                       2 * self.masse_max_soute, 2, axe))
         if self.autoriser_tripal:
             formats.append(TypePalette("TRIPAL", "TRIPAL (3 palettes accouplées)", self.largeur_utile,
                                        self.longueur_utile_pour(3), self.hauteur_max,
-                                       3 * self.masse_nette_max_soute, 3, axe))
+                                       3 * self.masse_max_soute, 3, axe))
         return formats
 
     def type_rampe(self) -> TypePalette:
@@ -404,7 +398,44 @@ class Parametres:
         axe = "x" if self.axe_cotes == "x" else "y"
         return TypePalette("10K", "Palette 10k (rampe)", max(0.0, self.largeur_rampe - self._reduction("x")),
                            max(0.0, self.longueur_rampe - self._reduction("y")), self.hauteur_max_rampe,
-                           self.masse_nette_max_rampe, 1, axe)
+                           self.masse_max_rampe, 1, axe)
+
+    def plateau_physique(self, t: TypePalette) -> tuple[float, float]:
+        """Dimensions du plateau (cm, selon x puis y) d'un format de palette : sa zone utile plus le couloir éventuel."""
+        return t.largeur + self._reduction("x"), t.longueur + self._reduction("y")
+
+    def emplacements_modifies_normalises(self) -> dict[int, dict[str, float]]:
+        """``emplacements_modifies`` avec des numéros entiers et des nombres (les clés d'un JSON sont du texte)."""
+        res: dict[int, dict[str, float]] = {}
+        valeurs = self.emplacements_modifies if isinstance(self.emplacements_modifies, dict) else {}
+        for cle, v in valeurs.items():
+            try:
+                numero = int(float(cle))
+                if not isinstance(v, dict) or numero not in self.numeros_emplacements():
+                    continue
+                res[numero] = {k: float(str(v[k]).replace(",", ".")) for k in
+                               ("masse_max", "largeur", "longueur", "hauteur_max") if v.get(k) not in (None, "")}
+            except (TypeError, ValueError):
+                continue
+        return res
+
+    def modifications_emplacement(self, numero: int) -> dict | None:
+        """Caractéristiques propres à un emplacement quand les palettes ne sont pas identiques (sinon ``None``)."""
+        if self.palettes_identiques:
+            return None
+        return self.emplacements_modifies_normalises().get(int(numero))
+
+    def type_emplacement(self, numero: int) -> TypePalette:
+        """Format de palette d'un emplacement : celui de sa zone, avec ses caractéristiques propres s'il en a. Les
+        dimensions saisies sont celles du plateau ; le couloir éventuel y est retiré."""
+        base = self.type_rampe() if self.zone_emplacement(numero) == "rampe" else self.types_palettes()[0]
+        m = self.modifications_emplacement(numero)
+        if not m:
+            return base
+        rx, ry = self._reduction("x"), self._reduction("y")
+        return TypePalette(base.code, base.libelle, max(0.0, m.get("largeur", base.largeur + rx) - rx),
+                           max(0.0, m.get("longueur", base.longueur + ry) - ry),
+                           m.get("hauteur_max", base.hauteur_max), m.get("masse_max", base.masse_max), 1, base.axe_cotes)
 
     @staticmethod
     def depuis_dict(d: dict[str, Any] | None) -> "Parametres":
@@ -412,7 +443,7 @@ class Parametres:
         if not d:
             return p
         for cle, valeur in d.items():
-            if not hasattr(p, cle):
+            if not hasattr(p, cle) or cle == "moteur":
                 continue
             actuel = getattr(p, cle)
             try:
@@ -426,6 +457,8 @@ class Parametres:
                     if isinstance(valeur, str):
                         valeur = valeur.replace(",", ".")
                     setattr(p, cle, float(valeur))
+                elif isinstance(actuel, dict):
+                    setattr(p, cle, dict(valeur) if isinstance(valeur, dict) else {})
                 elif isinstance(actuel, list):
                     if isinstance(valeur, str):
                         valeur = [v for v in valeur.replace(";", ",").split(",") if v.strip()]
@@ -440,7 +473,9 @@ class Parametres:
         return p
 
     def vers_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d.pop("moteur", None)
+        return d
 
 
 # ---------------------------------------------------------------------------

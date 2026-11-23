@@ -1,17 +1,18 @@
 """Optimisation du chargement des palettes, alignée sur le notebook ``CDP_5``.
 
-Deux moteurs, choisis par ``Parametres.moteur``
------------------------------------------------
+Méthode d'optimisation
+----------------------
 
-* ``notebook`` (par défaut) : le code de CDP_5 repris tel quel dans ``notebook_cdp.py`` ; ce module n'en fait que la
-  conversion et le journal. Phases : heuristique à cinq essais (avec regroupement par DAT), VND (transferts entre
-  palettes, replacements plus bas, échanges), recentrage, tassement horizontal, chacune suivie d'un contrôle
-  indépendant. Les règles optionnelles de l'application (lourd sur léger, fragiles, bord des colis IATA) y sont
-  branchées ; elles sont désactivées par défaut, si bien que le résultat est celui du notebook.
-* ``heuristique`` : réimplémentation rapide de l'application, utilisée aussi quand le notebook ne sait pas traiter
-  le problème (BIPAL, TRIPAL, très nombreux colis). Phases : placement heuristique multi-départ, fusion des
-  palettes et tassement vertical (équivalent de la VND), recentrage, tassement horizontal. Elle n'applique pas le
-  regroupement par DAT.
+La méthode est celle du notebook, exécutée à la lettre : le code de CDP_5 est repris tel quel dans ``notebook_cdp.py`` et
+ce module n'en fait que la conversion et le journal. Phases : heuristique à cinq essais (avec regroupement par DAT), VND
+(transferts entre palettes, replacements plus bas, échanges), recentrage, tassement horizontal, chacune suivie d'un
+contrôle indépendant. Les règles optionnelles de l'application (lourd sur léger, fragiles, couloir) y sont branchées ;
+elles sont désactivées par défaut, si bien que le résultat est celui du notebook.
+
+Le notebook ne connaît ni la BIPAL ni la TRIPAL (colis plus grands qu'une palette) et son code n'est pas optimisé : pour
+ces seuls cas (ou si le notebook échoue), un moteur de relais de l'application (placement multi-départ, fusion, tassement
+vertical, recentrage, tassement horizontal) prend la main et le journal le dit. ``Parametres.moteur`` n'est pas un
+paramètre de l'utilisateur : seuls les tests s'en servent pour exercer ce moteur de relais.
 
 Règles du projet
 ----------------
@@ -20,7 +21,7 @@ Règle IATA du notebook, absolue à chaque phase : deux classes incompatibles (t
 comprises) ne partagent jamais une palette et chaque colis à étiquette (classes IATA, armes ``A`` et pièces de
 sécurité ``B``) reste visible depuis au moins un des deux côtés (un autre colis ne le masque que si leurs projections
 se chevauchent sur l'autre axe et en z). Règles optionnelles de l'application : aucun colis lourd sur un colis plus
-léger, rien sur un colis fragile, colis IATA contre un bord, couloir, BIPAL/TRIPAL. La matière de l'emballage n'est pas
+léger, rien sur un colis fragile, couloir, BIPAL/TRIPAL. La matière de l'emballage n'est pas
 prise en compte, comme dans le notebook.
 
 Budget de temps : un seul paramètre, ``temps_limite`` (comme le notebook). Chaque phase qui a une recherche bornée en
@@ -74,12 +75,14 @@ class _Boite:
 
 
 class _Chargement:
-    __slots__ = ("type", "zone", "boites")
+    __slots__ = ("type", "zone", "boites", "emplacement")
 
-    def __init__(self, type_: TypePalette, zone: str = "soute", boites: list[_Boite] | None = None) -> None:
+    def __init__(self, type_: TypePalette, zone: str = "soute", boites: list[_Boite] | None = None,
+                 emplacement: int = 0) -> None:
         self.type = type_
         self.zone = zone
         self.boites: list[_Boite] = boites if boites is not None else []
+        self.emplacement = emplacement          # numéro de l'emplacement de l'avion (0 : pas encore attribué)
 
     @property
     def masse(self) -> float:
@@ -94,7 +97,7 @@ class _Chargement:
         return {b.colis.classe for b in self.boites if b.colis.classe}
 
     def copie(self) -> "_Chargement":
-        return _Chargement(self.type, self.zone, [b.copie() for b in self.boites])
+        return _Chargement(self.type, self.zone, [b.copie() for b in self.boites], self.emplacement)
 
 
 @dataclass
@@ -184,30 +187,11 @@ def _cotes_visibles(b: _Boite, boites: list[_Boite], axe: str = "y",
     return tuple(cote for cote, libre in (("gauche", gauche), ("droite", droite)) if libre)
 
 
-def _cotes_bord(b: _Boite, etendue: float, jeu: float, axe: str = "y") -> tuple[str, ...]:
-    """Côtés contre lesquels ``b`` est posé : « gauche » en 0 sur ``axe``, « droite » à ``etendue`` (étendue utile)."""
-    s1, s2, _, _ = _bornes_cotes(b, axe)
-    cotes = []
-    if s1 <= jeu:
-        cotes.append("gauche")
-    if s2 >= etendue - jeu:
-        cotes.append("droite")
-    return tuple(cotes)
-
-
 def _iata_ok(boites: list[_Boite], params: Parametres, t: TypePalette, nouveau: _Boite | None = None) -> bool:
-    """Chaque colis IATA du chargement (avec ``nouveau`` s'il est donné) reste visible depuis un côté ; avec
-    ``iata_au_bord``, il est de plus posé contre ce bord, étiquette tournée vers le côté."""
+    """Chaque colis à étiquette du chargement (avec ``nouveau`` s'il est donné) reste visible depuis un côté."""
     tous = boites if nouveau is None else boites + [nouveau]
-    axe, etendue = t.axe_cotes, t.etendue_cotes
     for b in tous:
-        if not b.visible:
-            continue
-        visibles = _cotes_visibles(b, tous, axe)
-        if not visibles:
-            return False
-        if params.iata_au_bord and b.iata and not any(
-                c in visibles for c in _cotes_bord(b, etendue, params.jeu_contact, axe)):
+        if b.visible and not _cotes_visibles(b, tous, t.axe_cotes):
             return False
     return True
 
@@ -326,21 +310,6 @@ def _candidats(boites: list[_Boite], L: float, W: float, dx: float,
                    for x, y, z in sortie}, key=_PAR_Z_Y_X)
 
 
-def _vers_le_bord(candidats: list[tuple[float, float, float]], t: TypePalette, dx: float,
-                  dy: float) -> list[tuple[float, float, float]]:
-    """Ramène chaque position candidate contre l'un des deux bords des côtés (coordonnée 0 ou étendue − dimension sur
-    l'axe des côtés), en gardant l'autre coordonnée et z.
-
-    Un colis IATA ne peut être posé que contre un bord : on garde donc, pour chaque position possible sur l'autre axe
-    et chaque hauteur, la position contre le bord « gauche » et celle contre le bord « droite ».
-    """
-    if t.axe_cotes == "x":
-        fin = round(max(0.0, t.largeur - dx), 4)
-        return sorted({(bx, y, z) for _, y, z in candidats for bx in (0.0, fin)}, key=_PAR_Z_Y_X)
-    fin = round(max(0.0, t.longueur - dy), 4)
-    return sorted({(x, by, z) for x, _, z in candidats for by in (0.0, fin)}, key=_PAR_Z_Y_X)
-
-
 def _ancrages_dbl(boites: list[_Boite], L: float, W: float, dx: float,
                   dy: float) -> list[tuple[float, float, float]]:
     """Ancrages « coins » (coins du plateau et des colis déjà posés), sans hauteur : la chute la calcule."""
@@ -364,8 +333,8 @@ def _meilleure_position(ch: _Chargement, colis: Colis, orients: list[tuple[float
     proche (sur l'axe des côtés, y par défaut), base la plus basse, hauteur de la palette, surface couverte au sol, plus grande
     bande libre, somme des carrés des bandes libres, distance aux bords, support, compacité du tas, centrage
     du centre de masse, distance au centre. Les autres variantes sont des stratégies complémentaires de
-    l'application. Un colis IATA n'est posé que contre un bord du couloir (avec ``iata_au_bord``) et toute position
-    doit laisser visibles les colis IATA (celui qu'on pose et ceux déjà en place).
+    l'application. Toute position
+    doit laisser visibles les colis à étiquette (celui qu'on pose et ceux déjà en place).
     """
     t = ch.type
     L, W, H = t.largeur, t.longueur, t.hauteur_max
@@ -377,7 +346,6 @@ def _meilleure_position(ch: _Chargement, colis: Colis, orients: list[tuple[float
     axe_x = t.axe_cotes == "x"
     iata = classe_de(colis.classe).iata
     visible = classe_de(colis.classe).visible
-    bord_iata = iata and params.iata_au_bord
     controle_iata = visible or any(b.visible for b in bs)
     plafond_colis = plafond_charge(colis, params)        # charge admissible sur le colis qu'on pose
     donnees = [(b.x1, b.x2, b.y1, b.y2, b.z1, b.z2, b.colis.masse, plafond_charge(b.colis, params)) for b in bs]
@@ -407,8 +375,6 @@ def _meilleure_position(ch: _Chargement, colis: Colis, orients: list[tuple[float
             candidats = _ancrages_dbl(bs, L, W, dx, dy)
         else:
             candidats = _candidats(bs, L, W, dx, dy)
-        if bord_iata:
-            candidats = _vers_le_bord(candidats, t, dx, dy)
         if dbl:
             # « le plus bas, le plus au fond » : chaque position est testée après chute jusqu'au sommet
             # le plus haut sous l'empreinte, ce qui remplit les couches sans vides.
@@ -740,8 +706,6 @@ def _placer_dans(dest: _Chargement, colis: Colis, params: Parametres, regles: Re
         if dx > t.largeur + TOL or dy > t.longueur + TOL or dz > t.hauteur_max + TOL:
             continue
         candidats = _candidats(dest.boites, t.largeur, t.longueur, dx, dy)
-        if iata and params.iata_au_bord:
-            candidats = _vers_le_bord(candidats, t, dx, dy)
         candidats.sort(key=lambda c: (c[2], abs(c[0] + dx / 2 - t.largeur / 2) + abs(c[1] + dy / 2 - t.longueur / 2)))
         for x, y, z in candidats:
             if compteur is not None:
@@ -843,10 +807,9 @@ def _fusionner(chs: list[_Chargement], params: Parametres, regles: ReglesSeparat
 def _recentrer(chs: list[_Chargement], params: Parametres) -> None:
     """Translate chaque tas pour centrer son centre de masse, sans changer ses contacts.
 
-    La translation est limitée par les bords de la palette et ne décolle jamais un colis IATA du bord du couloir
-    contre lequel il est posé ; les positions relatives ne changent pas, donc la visibilité des colis IATA non plus.
+    La translation est limitée par les bords de la palette ; les positions relatives ne changent pas, donc la
+    visibilité des colis à étiquette non plus.
     """
-    jeu = params.jeu_contact
     for ch in chs:
         bs = ch.boites
         if not bs:
@@ -857,23 +820,6 @@ def _recentrer(chs: list[_Chargement], params: Parametres) -> None:
         cy = sum(b.colis.masse * (b.y1 + b.y2) / 2 for b in bs) / masse
         bas_x, haut_x = max(-b.x1 for b in bs), min(L - b.x2 for b in bs)
         bas_y, haut_y = max(-b.y1 for b in bs), min(W - b.y2 for b in bs)
-        if params.iata_au_bord:
-            axe, etendue = ch.type.axe_cotes, ch.type.etendue_cotes
-            for b in bs:
-                if not b.iata:
-                    continue
-                cotes = _cotes_bord(b, etendue, jeu, axe)
-                s1, s2, _, _ = _bornes_cotes(b, axe)
-                if axe == "x":
-                    if "gauche" in cotes:
-                        haut_x = min(haut_x, TOL - s1)          # le colis reste exactement contre le bord gauche
-                    if "droite" in cotes:
-                        bas_x = max(bas_x, (etendue - TOL) - s2)      # ... ou contre le bord droit
-                else:
-                    if "gauche" in cotes:
-                        haut_y = min(haut_y, TOL - s1)
-                    if "droite" in cotes:
-                        bas_y = max(bas_y, (etendue - TOL) - s2)
         tx = min(max(L / 2 - cx, bas_x), haut_x) if bas_x <= haut_x else 0.0
         ty = min(max(W / 2 - cy, bas_y), haut_y) if bas_y <= haut_y else 0.0
         for b in bs:
@@ -886,21 +832,18 @@ def _deplacement_valide(ch: _Chargement, b: _Boite, params: Parametres) -> bool:
         return False
     if not all(_support_ok(c, bs, params) for c in bs if c is not b and abs(c.z1 - b.z2) <= TOL):
         return False
-    return _iata_ok(bs, params, ch.type)      # le glissement doit respecter la règle IATA (bord, visibilité)
+    return _iata_ok(bs, params, ch.type)      # le glissement doit respecter la règle IATA (visibilité)
 
 
 def _glisser(ch: _Chargement, b: _Boite, axe: str, params: Parametres, precision: float) -> float:
     """Fait glisser ``b`` vers le centre de la palette selon ``axe`` tant que le chargement reste valide.
 
-    Un colis IATA contre un bord ne glisse pas sur l'axe des côtés, et un glissement ne doit isoler aucun colis : ``b`` garde
+    Un glissement ne doit isoler aucun colis : ``b`` garde
     un contact s'il en avait un, et chaque colis qui le touchait en garde un aussi.
     """
     L, W = ch.type.largeur, ch.type.longueur
     x_axe = axe == "x"
     jeu = params.jeu_contact
-    if axe == ch.type.axe_cotes and b.iata and params.iata_au_bord \
-            and _cotes_bord(b, ch.type.etendue_cotes, jeu, axe):
-        return 0.0
     centre_palette = L / 2 if x_axe else W / 2
     centre = (b.x1 + b.x2) / 2 if x_axe else (b.y1 + b.y2) / 2
     ecart = centre_palette - centre
@@ -1119,7 +1062,7 @@ def _vers_palettes(chs: list[_Chargement]) -> list[Palette]:
     for n, ch in enumerate(chs, start=1):
         if not ch.boites:
             continue
-        pal = Palette(n, ch.type, [], ch.zone)
+        pal = Palette(n, ch.type, [], ch.zone, [ch.emplacement] if ch.emplacement else [])
         for b in ch.boites:
             pal.placements.append(Placement(b.colis, b.x1, b.y1, b.z1, b.dx, b.dy, b.dz, b.orientation))
         palettes.append(pal)
@@ -1175,10 +1118,10 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
               regles: ReglesSeparation | None = None, progression=None) -> Resultat:
     """Confectionne les palettes.
 
-    Moteur ``notebook`` (par défaut) : le code de CDP_5 (heuristique à cinq essais, VND, recentrage et tassement
-    horizontal), avec les règles de l'application. Moteur ``heuristique`` : réimplémentation rapide de l'application.
-    Le moteur du notebook cède la place à celui de l'application quand le notebook ne sait pas traiter le problème
-    (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le signale.
+    Méthode du notebook CDP_5 (heuristique à cinq essais, VND, recentrage et tassement horizontal), exécutée à la
+    lettre, avec les règles optionnelles de l'application. Le moteur de relais de l'application ne la remplace que
+    quand le notebook ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le
+    signale.
 
     ``progression(phase, budget)`` : fonction facultative, appelée au début de chaque phase (``heuristique``, ``vnd``,
     ``recentrage``, ``tassement_horizontal``) avec le budget de la phase en secondes (ou ``None``).
@@ -1284,7 +1227,7 @@ def _optimiser_application(a_placer, non_places: list, params: Parametres, regle
                            note: str = "", progression=None) -> Resultat:
     """Moteur de l'application : heuristique multi-départ, fusion, tassement vertical, recentrage et tassement
     horizontal. Les phases de fusion et de tassement vertical correspondent à la VND du notebook."""
-    rng = random.Random(params.graine)
+    rng = random.Random(0)
     journal: list[dict] = []
     duree = max(0.2, params.temps_limite)      # budget commun : chaque phase peut l'utiliser en entier
 

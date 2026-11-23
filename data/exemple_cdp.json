@@ -10,10 +10,8 @@
   "positions_rampe": 2,
   "emplacements_indisponibles": [],
   "reduction_couloir": 0,
-  "iata_au_bord": false,
   "facteur_masse": 0,
-  "tare_palette": 0,
-  "moteur": "notebook"
+  "palettes_identiques": true
  },
  "colis": [
   {

@@ -59,8 +59,8 @@ def test_parametres_par_defaut_sont_ceux_de_la_cellule_2(nb):
     p = Parametres()
     assert p.regrouper_par_dat is nb["regrouper_par_DAT"] and p.temps_limite == nb["temps_limite"] == 180
     assert p.support_minimal == nb["support_minimal"] and p.marge_hauteur / 100 == pytest.approx(nb["marge_hauteur"])
-    # aucune règle ajoutée par l'application : ni couloir, ni IATA au bord, ni lourd sur léger, ni tare
-    assert (p.reduction_couloir, p.iata_au_bord, p.facteur_masse, p.tare_palette) == (0, False, 0, 0)
+    # aucune règle ajoutée par l'application : ni couloir ni lourd sur léger
+    assert (p.reduction_couloir, p.facteur_masse) == (0, 0)
     assert p.emplacements_libres() == list(range(1, 10))
 
 

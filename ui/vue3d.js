@@ -54,7 +54,7 @@ export class Vue3D {
     this.mode = 'categories';
     this.opacite = 1;
     this.etiquettes = true;
-    this.options = { classes: {}, couleursCarte: [], heat: { min: 0, max: 0 }, largeurPhysique: 274 };
+    this.options = { classes: {}, heat: { min: 0, max: 0 }, largeurPhysique: 274 };
     this.boites = new Map();      // clé "palette|numero" -> {mesh, edges, sprite, placement, palette}
     this.selection = null;
     this.palettes = [];
@@ -255,24 +255,14 @@ export class Vue3D {
   }
 
   // ------------------------------------------------------------------ couleurs
-  couleurDe(placement, pal) {
+  couleurDe(placement) {
     const c = placement.colis;
     const classes = this.options.classes || {};
-    const carte = this.options.couleursCarte || [];
     switch (this.mode) {
       case 'poids': {
         const { min, max } = this.options.heat || { min: 0, max: 0 };
         const t = max > min ? (c.masse - min) / (max - min) : 0.5;
         return couleurPoids(t);
-      }
-      case 'carte_tous': {
-        const i = (pal.carte_tous || {})[c.numero];
-        return i === undefined ? COULEUR_ORDINAIRE : carte[i % carte.length];
-      }
-      case 'carte_speciaux': {
-        if (!c.classe) return COULEUR_ORDINAIRE;
-        const i = (pal.carte_speciaux || {})[c.numero];
-        return i === undefined ? COULEUR_ORDINAIRE : carte[i % carte.length];
       }
       default:
         return (classes[c.classe] && classes[c.classe].couleur) || (classes[''] && classes[''].couleur) || COULEUR_ORDINAIRE;
@@ -280,7 +270,7 @@ export class Vue3D {
   }
   appliquerCouleurs() {
     for (const b of this.boites.values()) {
-      b.mesh.material.color.set(this.couleurDe(b.placement, b.palette));
+      b.mesh.material.color.set(this.couleurDe(b.placement));
       b.mesh.material.opacity = this.opacite;
       b.mesh.material.transparent = this.opacite < 1;
       b.mesh.material.depthWrite = this.opacite >= 0.99;

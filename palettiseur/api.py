@@ -13,7 +13,7 @@ import uuid
 
 from . import avion, fichiers, import_cargo
 from .emballages import emballages
-from .coloriage import COULEURS_CARTE, coloriage_carte, heat_map
+from .coloriage import heat_map
 from .geometrie import cotes_bord, cotes_visibles
 from .lecteur_xlsx import ErreurXlsx
 from .iata import classe as classe_de, description_classes, regles
@@ -32,21 +32,9 @@ def configuration() -> dict:
         "incompatibilites": r.matrice(),
         "parametres": Parametres().vers_dict(),
         "versions_avion": [{"passagers_max": p, "palettes": n} for p, n in avion.VERSIONS],
-        "couleurs_carte": COULEURS_CARTE,
-        "moteurs": moteurs_disponibles(),
         "exemples": EXEMPLES,
         "emballages": emballages().description(),
     }
-
-
-def moteurs_disponibles() -> list[dict]:
-    return [
-        {"code": "notebook", "libelle": "Code du notebook CDP_5 (heuristique + VND)", "disponible": True,
-         "detail": "Cinq essais, VND, recentrage et tassement horizontal : le code du notebook, avec les règles de "
-                   "l'application."},
-        {"code": "heuristique", "libelle": "Moteur rapide de l'application", "disponible": True,
-         "detail": "Réimplémentation rapide (quelques secondes) ; sert aussi de relais pour les BIPAL / TRIPAL."},
-    ]
 
 
 EXEMPLES = [
@@ -80,11 +68,7 @@ def colis_depuis_liste(liste: list[dict]) -> list[Colis]:
 def _palettes_dict(palettes, params: Parametres) -> list[dict]:
     res = []
     for pal in palettes:
-        if pal.zone == "rampe":
-            largeur, longueur = params.largeur_rampe, params.longueur_rampe
-        else:
-            largeur, longueur = params.largeur_palette, params.longueur_palette * pal.type.positions
-        d = pal.vers_dict(params.tare_palette, largeur, longueur)
+        d = pal.vers_dict(*params.plateau_physique(pal.type))
         for placement, dict_placement in zip(pal.placements, d["placements"]):
             if classe_de(placement.colis.classe).visible:
                 # côtés d'où l'étiquette est visible, et bord contre lequel le colis est posé (sur l'axe des côtés)
@@ -92,8 +76,6 @@ def _palettes_dict(palettes, params: Parametres) -> list[dict]:
                 dict_placement["acces_iata"] = list(cotes_visibles(placement, pal.placements, axe))
                 dict_placement["bord_iata"] = list(cotes_bord(placement, pal.type.etendue_cotes, params.jeu_contact, axe))
         d["indicateurs"] = indicateurs_palette(pal)
-        d["carte_tous"] = coloriage_carte(pal, params.jeu_contact, False)
-        d["carte_speciaux"] = coloriage_carte(pal, params.jeu_contact, True)
         res.append(d)
     return res
 
@@ -131,7 +113,6 @@ def resultat_vers_dict(resultat: Resultat) -> dict:
         "bilan": finale["bilan"],
         "indicateurs": finale["indicateurs"],
         "heat_map": heat_map(resultat.palettes),
-        "couleurs_carte": COULEURS_CARTE,
         "etapes": etapes,
         "journal": resultat.journal,
     }

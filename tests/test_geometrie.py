@@ -1,4 +1,4 @@
-from palettiseur.geometrie import (aire_recouvrement, cotes_bord, cotes_visibles, en_contact, iata_en_regle, orientations,
+from palettiseur.geometrie import (aire_recouvrement, cotes_bord, cotes_visibles, en_contact, orientations,
                                    plafond_charge, se_chevauchent, supports, taux_support, tient_dans)
 import pytest
 
@@ -105,24 +105,6 @@ def test_cotes_bord(axe):
     assert cotes_bord(pl(axe, 20, 30, 0, 50, 50, 50), 246, 0.5, axe) == ()
 
 
-@pytest.mark.parametrize("axe", ["x", "y"])
-def test_iata_en_regle_exige_le_bord_et_la_visibilite(axe):
-    params = Parametres(axe_cotes=axe, iata_au_bord=True)
-    dangereux = dict(numero="D", classe="3", longueur=50, largeur=50)
-    au_bord = pl(axe, 0, 0, 0, 50, 50, 50, **dangereux)
-    loin = pl(axe, 60, 0, 0, 50, 50, 50, **dangereux)
-    assert iata_en_regle(au_bord, [au_bord], 246, params, axe)
-    assert not iata_en_regle(loin, [loin], 246, params, axe)
-    assert iata_en_regle(loin, [loin], 246, Parametres(iata_au_bord=False, axe_cotes=axe), axe)    # visible seulement
-    # contre le bord gauche, masqué à droite par un colis plus large : reste le côté gauche
-    voisin = pl(axe, 0, 0, 0, 120, 50, 50, "V")
-    assert iata_en_regle(au_bord, [au_bord, voisin], 246, params, axe)
-    # masqué des deux côtés : un colis dépasse à gauche et un autre à droite
-    gauche = pl(axe, -10, 0, 0, 30, 50, 50, "G")
-    droite = pl(axe, 40, 0, 0, 100, 50, 50, "R")
-    assert not iata_en_regle(au_bord, [au_bord, gauche, droite], 246, params, axe)
-
-
 def test_plafond_charge_fragile_et_masse():
     """Rien sur un colis fragile ; « lourd sur léger » seulement si ``facteur_masse`` > 0 (désactivé par défaut)."""
     assert plafond_charge(colis(masse=100), Parametres()) == float("inf")                  # le notebook n'a pas cette règle
@@ -147,7 +129,8 @@ def test_dimensions_utiles_par_defaut_comme_le_notebook():
     assert (t["BIPAL"].largeur, t["BIPAL"].longueur) == (274, 448) and t["TRIPAL"].longueur == 672
     r = p.type_rampe()
     assert (r.largeur, r.longueur, r.hauteur_max, r.masse_max) == (274, 224, 254, 3000)
-    assert (p.reduction_couloir, p.tare_palette, p.iata_au_bord, p.facteur_masse) == (0, 0, False, 0)
+    assert (p.reduction_couloir, p.facteur_masse) == (0, 0)
+    assert not {"tare_palette", "iata_au_bord", "capacite_avion", "graine", "moteur"} & set(p.vers_dict())   # plus des paramètres
 
 
 def test_dimensions_utiles_selon_l_axe_des_cotes():
@@ -175,10 +158,32 @@ def test_emplacements_soute_et_rampe():
     assert Parametres.depuis_dict({"emplacements_indisponibles": "1, 8"}).emplacements_libres() == [2, 3, 4, 5, 6, 7, 9]
     # caractéristiques différentes : 4 536 kg en soute, 3 000 kg sur la rampe
     assert (Parametres().types_palettes()[0].masse_max, Parametres().type_rampe().masse_max) == (4536, 3000)
-    assert Parametres(tare_palette=130).type_rampe().masse_max == 2870
     # les sièges des passagers prennent les emplacements de l'avant (version à 64 passagers : 7 palettes au plus)
     p = Parametres(passagers=64)
     assert p.emplacements_passagers() == [1, 2] and p.emplacements_libres() == [3, 4, 5, 6, 7, 8, 9]
     assert Parametres(passagers=64, emplacements_indisponibles=[1]).emplacements_passagers() == [2]
     assert Parametres(passagers=200).emplacements_libres() == []
 
+
+
+def test_palettes_identiques_ou_non():
+    """Cochée (défaut) : toutes les palettes d'une zone sont identiques. Décochée : seuls les emplacements modifiés
+    changent, les autres gardent les caractéristiques d'origine de leur zone, rampe comprise."""
+    modifs = {"2": {"masse_max": 3000, "largeur": 250, "longueur": 200, "hauteur_max": 200}, "8": {"masse_max": 2500}}
+    p = Parametres.depuis_dict({"emplacements_modifies": modifs})              # « palettes identiques » : modifications ignorées
+    assert p.palettes_identiques and p.modifications_emplacement(2) is None
+    assert p.type_emplacement(2) == p.types_palettes()[0] and p.type_emplacement(8) == p.type_rampe()
+    p = Parametres.depuis_dict({"palettes_identiques": False, "emplacements_modifies": modifs})
+    t2, t1, t8, t9 = (p.type_emplacement(n) for n in (2, 1, 8, 9))
+    assert (t2.largeur, t2.longueur, t2.hauteur_max, t2.masse_max) == (250, 200, 200, 3000)
+    assert t1 == p.types_palettes()[0] and (t1.largeur, t1.masse_max) == (274, 4536)          # non modifié : origine
+    assert t8.masse_max == 2500 and (t8.largeur, t8.longueur, t8.hauteur_max) == (274, 224, 254)  # seule la charge change
+    assert t9 == p.type_rampe() and t9.masse_max == 3000
+    # le couloir s'applique aux dimensions saisies d'un emplacement modifié
+    p = Parametres(reduction_couloir=14, palettes_identiques=False, emplacements_modifies={2: {"longueur": 200}})
+    assert (p.type_emplacement(2).largeur, p.type_emplacement(2).longueur) == (274, 172)
+    assert p.plateau_physique(p.type_emplacement(2)) == (274, 200)
+    # clés de JSON (texte), valeurs en texte, numéros inconnus ou valeurs invalides : ignorés sans erreur
+    p = Parametres.depuis_dict({"palettes_identiques": False, "emplacements_modifies": {"3": {"masse_max": "3 500"}, "99": {"masse_max": 1}, "x": {}}})
+    assert p.type_emplacement(3).masse_max == 4536 and p.emplacements_modifies_normalises() == {}
+    assert Parametres.depuis_dict({"palettes_identiques": False, "emplacements_modifies": {"3": {"masse_max": "3500,5"}}}).type_emplacement(3).masse_max == 3500.5

@@ -16,7 +16,7 @@ R = regles()
 
 
 def params(**kw):
-    """Règles du projet (lourd sur léger, IATA au bord) sans couloir : plateau de 274 x 224 cm, plus simple à raisonner."""
+    """Règles du projet (lourd sur léger) sans couloir : plateau de 274 x 224 cm, plus simple à raisonner."""
     for cle, valeur in REGLES_PROJET.items():
         if cle != "reduction_couloir":
             kw.setdefault(cle, valeur)
@@ -73,9 +73,9 @@ def test_construction_ne_cree_jamais_de_lourd_sur_leger_par_porte_a_faux():
     lot = [Colis(f"C{i}", rng.randint(25, 100), rng.randint(25, 80), rng.randint(15, 70), rng.randint(3, 120),
                  emballage=rng.choice(["", "bois", "carton"]), classe=rng.choice(["", "", "", "", "", "3", "5.1", "8", "ARME", "SECU"]),
                  fragile=rng.random() < 0.04) for i in range(300)]
-    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, graine=2, positions_soute=20))
+    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, positions_soute=20))
     # 300 colis dépassent les 9 emplacements de l'avion : on ne juge ici que les règles de palettisation
-    assert [m for m in verifier(res) if m.niveau == "erreur" and m.code not in ("positions", "capacite")] == []
+    assert [m for m in verifier(res) if m.niveau == "erreur" and m.code != "positions"] == []
 
 
 # --------------------------------------------------------------------------- phase 3 : fusion
@@ -142,10 +142,10 @@ def poser(axe, colis_, s, t, z, ds, dt, dz):
 @pytest.mark.parametrize("axe", ["y", "x"])
 @pytest.mark.parametrize("graine", range(4))
 def test_tassement_ne_masque_jamais_un_colis_iata_des_deux_cotes(graine, axe):
-    """Sans la règle du bord, un colis dangereux reste au moins visible depuis un côté après tassement."""
+    """Un colis dangereux reste au moins visible depuis un côté après tassement."""
     import random
     rng = random.Random(graine)
-    p = params(iata_au_bord=False, axe_cotes=axe)
+    p = params(axe_cotes=axe)
     ch = _Chargement(p.types_palettes()[0], "soute")
     for k in range(9):                                       # grille de 3 x 3 colis, dangereux aux deux extrémités
         c = colis(k, 60 + rng.randint(0, 40), classe="3" if k in (0, 8) else "")
@@ -160,31 +160,6 @@ def test_tassement_ne_masque_jamais_un_colis_iata_des_deux_cotes(graine, axe):
 
 
 @pytest.mark.parametrize("axe", ["y", "x"])
-def test_tassement_garde_un_colis_iata_contre_son_bord(axe):
-    """Avec l'option « IATA sur le bord », le tassement ne décolle jamais un colis dangereux du bord."""
-    p = params(axe_cotes=axe)
-    etendue = p.types_palettes()[0].etendue_cotes
-    iata = colis(1, 60, classe="3")
-    autre = colis(2, 100, l=60, w=60, h=50)
-    ch = _Chargement(p.types_palettes()[0], "soute")
-    for c, x, y, z, dx, dy, dz in (poser(axe, autre, 100, 0, 0, 60, 60, 50), poser(axe, iata, 0, 100, 0, 50, 50, 50)):
-        ch.boites.append(_Boite(c, x, y, z, dx, dy, dz))
-    assert opt._iata_ok(ch.boites, p, ch.type)
-    opt._tasser([ch], p)
-    b = next(x for x in ch.boites if x.colis is iata)
-    debut = b.x1 if axe == "x" else b.y1
-    assert debut < 0.001 and _charge_valide(ch, p, R) and opt._iata_ok(ch.boites, p, ch.type)
-    droite = _Chargement(p.types_palettes()[0], "soute")
-    for c, x, y, z, dx, dy, dz in (poser(axe, autre, 100, 0, 0, 60, 60, 50),
-                                   poser(axe, iata, etendue - 50, 100, 0, 50, 50, 50)):
-        droite.boites.append(_Boite(c, x, y, z, dx, dy, dz))
-    opt._tasser([droite], p)
-    b = next(x for x in droite.boites if x.colis is iata)
-    fin = b.x2 if axe == "x" else b.y2
-    assert etendue - fin < 0.001 and opt._iata_ok(droite.boites, p, droite.type)
-
-
-@pytest.mark.parametrize("axe", ["y", "x"])
 def test_recentrage_conserve_les_positions_relatives(axe):
     p = params(axe_cotes=axe)
     iata = colis(1, 50, classe="3")
@@ -194,7 +169,6 @@ def test_recentrage_conserve_les_positions_relatives(axe):
     avant = [(b.x1 - ch.boites[0].x1, b.y1 - ch.boites[0].y1) for b in ch.boites]
     opt._recentrer([ch], p)
     assert [(b.x1 - ch.boites[0].x1, b.y1 - ch.boites[0].y1) for b in ch.boites] == avant
-    assert (ch.boites[0].x1 if axe == "x" else ch.boites[0].y1) < 0.001      # le colis IATA reste contre le bord (à 5 µm près)
     assert opt._iata_ok(ch.boites, p, ch.type)
 
 
@@ -258,7 +232,7 @@ def test_normaliser_zones_repasse_en_soute():
     ch = charge(p, (colis(1, 100), 0, 0, 0, 50, 50, 50), zone="rampe")
     chs = [ch]
     opt._normaliser_zones(chs, p)
-    assert ch.zone == "soute" and ch.type.masse_max > p.masse_nette_max_rampe
+    assert ch.zone == "soute" and ch.type.masse_max > p.masse_max_rampe
 
 
 # --------------------------------------------------------------------------- pipeline complet
@@ -298,9 +272,9 @@ def test_pipeline_aleatoire_toujours_valide(graine, regles):
                          emballage=rng.choice(["", "bois", "carton", "fibre"]),
                          classe=rng.choice(["", "", "", "3", "1", "5.1", "2.2", "8", "9L", "ARME", "SECU"]),
                          fragile=rng.random() < 0.06))
-    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, graine=graine, **regles))
+    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, **regles))
     assert not res.non_places
     assert [m for m in verifier(res) if m.niveau == "erreur"] == []
     for e in res.etapes:     # chaque état intermédiaire est lui aussi valide
         from palettiseur.modeles import Resultat
-        assert [m for m in verifier(Resultat(e.palettes, [], res.parametres)) if m.niveau == "erreur" and m.code not in ("positions", "capacite")] == []
+        assert [m for m in verifier(Resultat(e.palettes, [], res.parametres)) if m.niveau == "erreur" and m.code != "positions"] == []
