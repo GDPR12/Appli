@@ -145,19 +145,9 @@ Une fenêtre de résumé s'affiche avant l'import (colis lus, armes, pièces de 
 
 Le lecteur `.xlsx` n'a besoin d'aucune bibliothèque : il ouvre l'archive et lit le XML avec la bibliothèque standard (taille limitée, entités XML refusées). L'ancien format `.xls` n'est pas lu (message explicite) : enregistrez le fichier en `.xlsx`. Un fichier ouvert dans Excel peut être refusé par le navigateur : fermez-le ou importez une copie. Attention aux numéros de série de 18 chiffres : si Excel les a enregistrés comme des nombres, leurs derniers chiffres peuvent déjà être arrondis dans le fichier ; l'application le signale, enregistrez alors la colonne au format texte. Après l'import, les colis se corrigent dans la liste avant le calcul (une ligne sans mesures, comme le colis 5725 de l'exemple, y est complétée à la main).
 
-## Tableurs d'essai
+## Fret supérieur à ce que porte un avion
 
-Cinq manifestes fictifs, au format `CARGO.xlsx`, sont dans `data/tableurs_test/` (numéros de série de 18 chiffres enregistrés comme texte, une feuille « Lisez-moi » décrit chaque cas). Ils s'importent avec *Importer…* puis *Confectionner les palettes*. Les durées sont celles d'un budget de calcul de 30 s (paramètre « temps limite »), mesurées sur un poste de développement Linux, pas sur Windows.
-
-| Fichier | Colis | Ce qu'il teste | Résultat observé |
-|---|---|---|---|
-| `01_avion_plein_IATA_varies.xlsx` | 111 | un avion bien rempli : colis de 120 × 80 cm, colis courants et petits colis, 16 classes IATA dont les paires à séparer (1 avec toutes, 3 / 5.1 / 9, 4.3 / 8, 4.2 / 5.1, 2.1 / 9, 4.1 / 9), 5 armes et 5 pièces de sécurité réparties dans 5 DAT mixtes | 7 palettes, 0 erreur, environ 50 s |
-| `02_colis_hors_format.xlsx` | 35 | colis qui dépassent de la palette de 274 × 224 × 254 cm : trop longs, trop larges, trop hauts, trop lourds, juste à la cote de l'emprise (274 × 224 cm) ou 1 cm au-dessus, BIPAL jusqu'à 9 072 kg, TRIPAL jusqu'à 13 608 kg, colis dangereux et armes hors format | 1 TRIPAL, 2 BIPAL et 1 palette de rampe ; 4 colis plus grands ou plus lourds que la TRIPAL, ou trop hauts, signalés « à charger en vrac » (erreur « non palettisé ») ; le moteur de relais prend la main, il n'applique pas le gabarit |
-| `03_palette_8_petit_lot.xlsx` | 17 | la palette 8 : colis à 68, 69 et 70 cm, colis hauts, colis de 190 à 215 cm de profondeur autour des 192 cm utiles, colis des classes 3 et 8. À utiliser avec **Nombre de passagers = 116** : il ne reste alors que les palettes 8 et 9 | palette 8 utilisée, gabarit respecté, 0 erreur |
-| `04_palette_8_apres_soute_pleine.xlsx` | 77 | 56 colis lourds qui saturent en masse les 7 palettes de soute, puis des colis légers, bas et hauts, qui débordent sur la rampe sans aucun réglage | 9 palettes, la palette 8 reçoit 7 colis dans son gabarit, 0 erreur |
-| `05_trop_de_colis_pour_un_avion.xlsx` | 148 | plus de fret que les 9 emplacements ne peuvent en porter (13 palettes nécessaires) | 13 palettes, 4 sans emplacement, erreur « 13 emplacements nécessaires pour 9 libres » |
-
-**Fret supérieur à ce que porte un avion.** L'application n'a qu'un avion et ne répartit pas le fret entre plusieurs appareils. Elle ne refuse pas le calcul : elle ajoute des palettes sans emplacement pour ce qui ne tient pas, essaie d'abord de remplir tous les emplacements réels, puis la vérification signale en erreur « N emplacements nécessaires pour M libres ». Pour un deuxième avion, retirer de la liste les colis des palettes sans emplacement et refaire un calcul. Le moteur du notebook est limité à 150 colis.
+L'application n'a qu'un avion et ne répartit pas le fret entre plusieurs appareils. Elle ne refuse pas le calcul : elle ajoute des palettes sans emplacement pour ce qui ne tient pas, essaie d'abord de remplir tous les emplacements réels, puis la vérification signale en erreur « N emplacements nécessaires pour M libres ». Pour un deuxième avion, retirer de la liste les colis des palettes sans emplacement et refaire un calcul. Le moteur du notebook est limité à 150 colis.
 
 ## Emballages
 
@@ -318,7 +308,6 @@ palettiseur/
 data/iata_9_3_A.json        tableau IATA 9.3.A éditable
 data/exemple_cdp.json       les 54 colis du notebook (dont 5 dangereux) et leurs paramètres
 data/exemple_cargo.xlsx     manifeste Excel d'exemple (54 colis dont 14 armes et 10 pièces de sécurité)
-data/tableurs_test/         cinq manifestes Excel d'essai (avion plein, hors format, palette 8, trop de fret)
 data/import_cargo.json      mots-clés armes / pièces de sécurité de l'import Excel (éditable)
 data/emballages.json        matières d'emballage et mots-clés du manifeste (éditable)
 ui/                         interface : index.html, style.css, app.js, vue3d.js (Three.js embarqué), separateurs.js (panneaux
