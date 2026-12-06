@@ -1119,13 +1119,13 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
               regles: ReglesSeparation | None = None, progression=None) -> Resultat:
     """Confectionne les palettes.
 
-    Méthode du notebook CDP_5 (heuristique à cinq essais, VND, recentrage et tassement horizontal), exécutée à la
+    Méthode du notebook CDP_7 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
     lettre, avec les règles optionnelles de l'application. Le moteur de relais de l'application ne la remplace que
     quand le notebook ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le
     signale.
 
     ``progression(phase, budget)`` : fonction facultative, appelée au début de chaque phase (``heuristique``, ``vnd``,
-    ``recentrage``, ``tassement_horizontal``) avec le budget de la phase en secondes (ou ``None``).
+    ``recentrage``, ``tassement_3d``, ``verification_appuis``) avec le budget de la phase en secondes (ou ``None``).
     """
     params = params or Parametres()
     regles = regles or regles_par_defaut()
@@ -1143,15 +1143,22 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
             # d'abord le regroupement (le notebook propose cette option) avant de changer de moteur.
             for regrouper in ((True, False) if params.regrouper_par_dat else (False,)):
                 essai = params if regrouper == params.regrouper_par_dat else replace(params, regrouper_par_dat=False)
-                try:
-                    return _optimiser_notebook(notebook_cdp.Contexte(a_placer, essai, regles), non_places, params,
-                                               debut, note, progression)
-                except (RuntimeError, ValueError) as erreur:
-                    if regrouper:
-                        note += ("Le regroupement par DAT est impossible avec les règles actuelles (aucun des cinq essais "
-                                 "n'a gardé chaque groupe sur une palette) : il est relâché. ")
-                    else:
-                        note += f"Moteur du notebook abandonné ({erreur}) : moteur de l'application utilisé. "
+                erreur = None
+                # D'abord sur les seuls emplacements libres de l'avion ; si le fret ne tient pas, avec des palettes
+                # fictives en plus (la vérification signale alors qu'il manque des emplacements).
+                for extras in (False, True):
+                    try:
+                        sup = ("Le fret ne tient pas sur les emplacements libres de l'avion : des palettes sans emplacement "
+                               "sont ajoutées, à répartir sur un autre avion. " if extras else "")
+                        return _optimiser_notebook(notebook_cdp.Contexte(a_placer, essai, regles, extras=extras), non_places,
+                                                   params, debut, note + sup, progression)
+                    except (RuntimeError, ValueError) as e:
+                        erreur = e
+                if regrouper:
+                    note += ("Le regroupement par DAT est impossible avec les règles actuelles (aucun des essais "
+                             "n'a gardé chaque groupe sur une palette) : il est relâché. ")
+                else:
+                    note += f"Moteur du notebook abandonné ({erreur}) : moteur de l'application utilisé. "
         else:
             note = f"Moteur du notebook indisponible ({raison}) : moteur de l'application utilisé. "
     return _optimiser_application(a_placer, non_places, params, regles, debut, note, progression)

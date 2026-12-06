@@ -162,6 +162,20 @@ def verifier(resultat: Resultat, regles: ReglesSeparation | None = None) -> list
         msgs.append(Message("erreur", "positions", f"{bilan['positions_utilisees']} emplacements nécessaires pour "
                             f"{bilan['positions_disponibles']} libres (passagers : {params.passagers}, emplacements "
                             f"déclarés indisponibles : {len(params.emplacements_marques())})."))
+    elif any(p.emplacements for p in resultat.palettes):
+        # Emplacements attribués, mais pas à toutes les palettes : le moteur de relais n'utilise pas l'emplacement du
+        # gabarit (palette 8) alors que le compte d'emplacements libres le suppose utilisable.
+        for pal in resultat.palettes:
+            if len(pal.emplacements) < pal.type.positions:
+                libres = [n for n in params.emplacements_libres() if not any(n in q.emplacements for q in resultat.palettes)]
+                gabarit = [n for n in libres if params.gabarit(n)]
+                if gabarit:
+                    msgs.append(Message("erreur", "positions", f"Palette {pal.numero} sans emplacement attribué : l'emplacement "
+                                        f"{gabarit[0]} reste libre, mais le calcul n'a pas pu y répartir le chargement en "
+                                        "respectant le gabarit de la palette 8 (le moteur de relais ne l'applique pas du tout). "
+                                        "Retirez des colis, ou décochez le gabarit si la consigne ne s'applique pas.", pal.numero))
+                else:
+                    msgs.append(Message("erreur", "positions", f"Palette {pal.numero} sans emplacement attribué.", pal.numero))
     # Palettes contenant des classes à séparer entre elles dans l'avion (information mécanicien navigant)
     for a, b in combinations(resultat.palettes, 2):
         paires = [f"{ca} / {cb}" for ca in sorted(a.classes) for cb in sorted(b.classes)

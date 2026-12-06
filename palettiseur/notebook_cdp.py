@@ -2298,7 +2298,10 @@ _recentrer_notebook = recentrer_tas_rigidement     # le recentrage du notebook, 
 class Contexte:
     """Problème de l'application mis dans la forme attendue par le notebook, et conversions dans les deux sens."""
 
-    def __init__(self, a_placer, params, regles):
+    def __init__(self, a_placer, params, regles, extras=True):
+        """``extras`` : ajouter des palettes de soute fictives (sans emplacement) pour que le notebook ne manque jamais de
+        palettes quand le fret dépasse l'avion ; l'application essaie d'abord sans, pour que les palettes réelles (celle
+        du gabarit comprise) soient utilisées avant toute palette fictive."""
         from .geometrie import plafond_charge
         self.params, self.regles = params, regles
         # Le notebook voit les côtés (accès IATA, couloir) sur son axe x, celui de 2,74 m : le problème est transposé
@@ -2328,7 +2331,8 @@ class Contexte:
         # palettes de soute supplémentaires pour ne jamais manquer d'emplacement (l'application signale le dépassement).
         self.palettes_nb, self.type_de, self.zone_de, self.slot_de = [], {}, {}, {}
         emplacements = [(n, params.zone_emplacement(n), params.type_emplacement(n)) for n in params.emplacements_libres()]
-        emplacements += [(0, "soute", self.base)] * max(0, len(self.colis) - len(emplacements))
+        if extras:
+            emplacements += [(0, "soute", self.base)] * max(0, len(self.colis) - len(emplacements))
         for k, (numero, zone, t) in enumerate(emplacements):
             L, W = (t.longueur, t.largeur) if self.transpose else (t.largeur, t.longueur)
             self.palettes_nb.append({"id": k + 1, "M": t.masse_max, "L": L / 100, "W": W / 100, "H": t.hauteur_max / 100})

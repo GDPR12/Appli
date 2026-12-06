@@ -44,6 +44,59 @@ def attribuer_emplacements(palettes: list, params: Parametres, sans_gabarit: boo
         for _ in range(pal.type.positions):
             if libres[pal.zone]:
                 pal.emplacements.append(libres[pal.zone].pop(0))
+    # Une palette restée sans emplacement (le moteur ne connaît pas les emplacements de la rampe comme des palettes à part
+    # entière) prend un emplacement libre de l'autre zone, gabarit compris, si son chargement y tient.
+    occupes = {n for pal in palettes for n in pal.emplacements}
+    autres = [n for n in params.emplacements_libres() if n not in occupes]
+    for pal in palettes:
+        if pal.emplacements or pal.type.positions != 1:
+            continue
+        for n in autres:
+            if _tient_sur(pal, n, params):
+                autres.remove(n)
+                _poser(pal, n, params)
+                break
+        else:
+            # Aucun emplacement libre ne lui convient (celui de la palette 8, par exemple, à cause du gabarit) : elle prend
+            # la place d'une autre palette, qui passe sur l'emplacement libre où elle tient.
+            for autre in palettes:
+                if autre is pal or len(autre.emplacements) != 1 or autre.type.positions != 1 or not _tient_sur(pal, autre.emplacements[0], params):
+                    continue
+                libre = next((n for n in autres if _tient_sur(autre, n, params)), None)
+                if libre is not None:
+                    autres.remove(libre)
+                    _poser(pal, autre.emplacements[0], params)
+                    _poser(autre, libre, params)
+                    break
+
+
+def _poser(pal, numero: int, params: Parametres) -> None:
+    """Place la palette sur l'emplacement et prend ses caractéristiques et sa zone."""
+    pal.emplacements = [numero]
+    pal.type, pal.zone = params.type_emplacement(numero), params.zone_emplacement(numero)
+
+
+def violations_gabarit(placements: list, gabarit: dict, jeu: float = 1e-6) -> list:
+    """Placements qui ne respectent pas le gabarit d'un emplacement : ``(placement, "vide" ou "hauteur")``. Les
+    coordonnées sont celles de l'application : y = 0 est l'avant de la palette."""
+    fautes = []
+    for p in placements:
+        if p.y < gabarit["vide"] - jeu:
+            fautes.append((p, "vide"))
+        elif p.y < gabarit["vide"] + gabarit["zone_basse"] - jeu and p.z2 > gabarit["hauteur"] + jeu:
+            fautes.append((p, "hauteur"))
+    return fautes
+
+
+def _tient_sur(pal, numero: int, params: Parametres, jeu: float = 1e-6) -> bool:
+    """Le chargement de la palette respecte la charge, la hauteur, l'emprise et le gabarit de l'emplacement."""
+    t = params.type_emplacement(numero)
+    if pal.masse > t.masse_max + jeu or pal.hauteur > t.hauteur_max + jeu:
+        return False
+    if any(p.x2 > t.largeur + jeu or p.y2 > t.longueur + jeu for p in pal.placements):
+        return False
+    g = params.gabarit(numero)
+    return not (g and violations_gabarit(pal.placements, g))
 
 
 def plan_soute(params: Parametres, palettes: list | None = None) -> list[dict]:
