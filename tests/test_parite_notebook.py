@@ -1,4 +1,4 @@
-"""Parité avec le notebook CDP_5 : on exécute les cellules du vrai notebook (``tests/reference/CDP_5.ipynb``) et on compare
+"""Parité avec le notebook CDP_7 : on exécute les cellules du vrai notebook (``tests/reference/CDP_7.ipynb``) et on compare
 son résultat à celui de l'application, avec les paramètres par défaut (ceux de la cellule 2).
 
 Le notebook étant déterministe tant que sa VND s'arrête d'elle-même (« aucune amélioration dans les recherches
@@ -19,15 +19,15 @@ from palettiseur.ressources import chemin_donnees
 from palettiseur.verification import verifier
 
 R = regles()
-NOTEBOOK = Path(__file__).parent / "reference" / "CDP_5.ipynb"
+NOTEBOOK = Path(__file__).parent / "reference" / "CDP_7.ipynb"
 
 
 @pytest.fixture(scope="module")
 def nb():
-    """Espace de noms où les cellules 2 à 39 du notebook ont été exécutées (données de la cellule 2 comprises)."""
+    """Espace de noms où les cellules 2 à 42 du notebook ont été exécutées (données de la cellule 2 comprises)."""
     cellules = ["".join(c["source"]) for c in json.load(open(NOTEBOOK, encoding="utf-8"))["cells"]]
     ns = {}
-    for i in range(1, 39):          # la cellule 1 installe Plotly, les cellules 40 à 43 dessinent et lancent le calcul
+    for i in range(1, 42):          # la cellule 1 installe Plotly, les cellules 43 à 47 affichent et lancent le calcul
         exec(compile(cellules[i], f"cellule {i + 1}", "exec"), ns)
     return ns
 
@@ -50,7 +50,7 @@ def instantane(res):
 
 def heuristique_app(ctx):
     with ctx.actif():
-        return notebook_cdp.construire_placement_heuristique(ctx.colis_nb, ctx.palettes_nb)
+        return notebook_cdp.choisir_heuristique(ctx.colis_nb, ctx.palettes_nb)
 
 
 # --------------------------------------------------------------------------- les entrées sont celles de la cellule 2
@@ -88,7 +88,7 @@ def test_colis_de_l_application_sont_ceux_de_la_cellule_2(nb):
 def heuristiques(nb):
     """Heuristique du notebook, de l'application sur les colis du notebook, et de l'application sur l'import Excel."""
     lot, p = lot_cdp()
-    res_nb = nb["construire_placement_heuristique"](nb["colis"], nb["palettes"])
+    res_nb = nb["choisir_heuristique"](nb["colis"], nb["palettes"])
     res_app = heuristique_app(contexte(lot, p))
     return res_nb, res_app
 
@@ -98,12 +98,13 @@ def test_heuristique_identique_au_notebook(heuristiques):
     essais = lambda r: [(e["ordre"], e["plateformes"], e["palettes"], e["hauteur"], e["positions"]) for e in r["heuristique"]["essais"]]
     assert essais(res_app) == essais(res_nb)
     assert [(e["ordre"], e["palettes"], round(e["hauteur"], 2), e["positions"]) for e in res_nb["heuristique"]["essais"]] == [
-        (1, 3, 4.38, 59426), (2, 3, 3.44, 59683), (3, 3, 3.59, 59716), (4, 4, 3.77, 58529), (5, 3, 5.07, 53160)]
-    assert res_app["heuristique"]["ordre_retenu"] == res_nb["heuristique"]["ordre_retenu"] == 2
-    assert res_app["heuristique"]["positions_testees"] == res_nb["heuristique"]["positions_testees"] == 290514
+        (1, 2, 4.11, 55406), (2, 3, 6.68, 54512), (3, 3, 6.11, 54101), (4, 3, 6.68, 56765), (5, 4, 5.66, 60908),
+        (6, 2, 4.10, 56018)]                                  # le sixième essai (module 120 x 80) est celui de CDP_7
+    assert res_app["heuristique"]["ordre_retenu"] == res_nb["heuristique"]["ordre_retenu"] == 6
+    assert res_app["heuristique"]["positions_testees"] == res_nb["heuristique"]["positions_testees"]
     assert instantane(res_app) == instantane(res_nb)         # chaque colis exactement à la même position
-    assert [len(c["colis"]) for c in res_nb["palettes"]] == [13, 23, 18]
-    assert [round(c["hauteur_utilisee"], 2) for c in res_nb["palettes"]] == [1.15, 1.07, 1.22]
+    assert len(res_nb["palettes"]) == 2 and sum(len(c["colis"]) for c in res_nb["palettes"]) == 54
+    assert res_app["apres_placement_iata"]["nombre_palettes"] == res_nb["apres_placement_iata"]["nombre_palettes"]
 
 
 def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, heuristiques):
@@ -112,7 +113,7 @@ def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, 
     lu = import_cargo.lire_fichier(chemin_donnees("exemple_cargo.xlsx"))
     lot = [Colis.depuis_dict(c) for c in lu["colis"]]
     assert {c.emballage for c in lot} >= {"carton", "fibre", "bois"}
-    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_5
+    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_7
     for c in lot:
         if c.numero == "5725":
             c.masse, c.hauteur = 20, 20
@@ -123,7 +124,7 @@ def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, 
 # --------------------------------------------------------------------------- fonctions du notebook reprises à l'identique
 
 def test_les_phases_deterministes_sont_les_memes_que_celles_du_notebook(nb, heuristiques):
-    """Recentrage, tassement horizontal, indicateurs, score de la VND et contrôle indépendant, appliqués au même état."""
+    """Recentrage, tassement 3D, vérification des appuis, indicateurs, score de la VND et contrôle indépendant, appliqués au même état."""
     res_nb, _ = heuristiques
     nb["actualiser_chargement"](res_nb, nb["palettes"])
     mien = copy.deepcopy(res_nb)
@@ -131,9 +132,11 @@ def test_les_phases_deterministes_sont_les_memes_que_celles_du_notebook(nb, heur
         nb["recentrer_tas_rigidement"](res_nb, nb["palettes"])
         notebook_cdp.recentrer_tas_rigidement(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
-        nb["tasser_colis_vers_centre"](res_nb, nb["palettes"])
+        nb["tasser_colis_vers_centre"](res_nb, nb["palettes"])            # tassement en trois dimensions de CDP_7
         notebook_cdp.tasser_colis_vers_centre(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
+        assert notebook_cdp.verifier_maximisation_appuis(mien, nb["palettes"], nb["colis"])["colis"] == \
+            nb["verifier_maximisation_appuis"](res_nb, nb["palettes"], nb["colis"])["colis"]
         assert notebook_cdp.calculer_indicateurs(mien, nb["palettes"]) == nb["calculer_indicateurs"](res_nb, nb["palettes"])
         assert notebook_cdp.score_vnd(mien, nb["palettes"]) == nb["score_vnd"](res_nb, nb["palettes"])
         colis = nb["colis"]
@@ -159,10 +162,12 @@ def test_pipeline_complet_identique_au_notebook(pipeline):
     """Heuristique, VND, recentrage et tassement : les trois états ont les mêmes coordonnées que ceux du notebook."""
     res_nb, sortie, ctx, *_ = pipeline
     assert res_nb["vnd"]["arret"] == sortie["resultat"]["vnd"]["arret"] == "aucune amélioration dans les recherches effectuées"
-    for etat in ("heuristique", "apres_vnd"):
-        assert instantane(sortie["etapes"][etat]) == instantane(res_nb["etapes_visualisation"][etat])
+    assert list(sortie["etapes"]) == ["apres_iata", "heuristique", "apres_vnd", "apres_recentrage", "finale"]
+    for etat in ("apres_iata", "heuristique", "apres_vnd", "apres_recentrage"):
+        assert instantane(sortie["etapes"][etat]) == instantane(res_nb["etapes_visualisation"][etat]), etat
     assert instantane(sortie["resultat"]) == instantane(res_nb)
     assert sortie["resultat"]["nombre_palettes"] == res_nb["nombre_palettes"]
+    assert [c["phase"] for c in sortie["controles"]] == [c["phase"] for c in res_nb["controles_independants"]]
     assert [c["valide"] for c in sortie["controles"]] == [c["valide"] for c in res_nb["controles_independants"]] == [True] * 4
     assert len(sortie["resultat"]["vnd"]["historique"]) == len(res_nb["vnd"]["historique"]) >= 1     # la VND a bien amélioré
 
@@ -194,7 +199,7 @@ def test_api_donne_les_memes_indicateurs(pipeline):
     attendu = res_nb["indicateurs"]
     assert d["indicateurs"]["nombre_palettes"] == attendu["nombre_palettes"]
     assert d["indicateurs"]["hauteur_maximale"] == pytest.approx(attendu["hauteur_maximale"], abs=1e-6)
-    assert [e["cle"] for e in d["etapes"]] == ["heuristique", "apres_vnd", "finale"]
+    assert [e["cle"] for e in d["etapes"]] == ["apres_iata", "heuristique", "apres_vnd", "apres_recentrage", "finale"]
     assert all("indicateurs" in e for e in d["etapes"])
     for pal, m in zip(d["palettes"], d["indicateurs"]["palettes"]):
         assert pal["indicateurs"] == m and {"compacite", "remplissage_volumique", "decalage_horizontal"} <= set(m)
@@ -207,7 +212,7 @@ def test_les_regles_du_projet_s_ecartent_du_notebook_quand_on_les_active(nb, reg
     lot, _ = lot_cdp()
     sous = lot[:30]
     ids = {c.numero for c in sous}
-    ref = nb["construire_placement_heuristique"]([c for c in nb["colis"] if c["id"] in ids], nb["palettes"])
+    ref = nb["choisir_heuristique"]([c for c in nb["colis"] if c["id"] in ids], nb["palettes"])
     assert instantane(heuristique_app(contexte(sous, Parametres(**regle)))) != instantane(ref)
     assert instantane(heuristique_app(contexte(sous, Parametres()))) == instantane(ref)
 
@@ -227,3 +232,43 @@ def test_un_seul_parametre_de_temps(nb):
     res = opt.optimiser(lot[:12], p)
     assert res.moteur == "heuristique" and res.duree < 3 * 0.5 + 3
     assert [m for m in verifier(res) if m.niveau == "erreur"] == []
+
+
+# --------------------------------------------------------------------------- le module reprend le code du notebook tel quel
+
+# Les quatre lignes ajoutées par l'application (accroches « [APPLICATION] ») : texte du module -> texte du notebook.
+ACCROCHES = {
+    4: ("    # [APPLICATION] séparation supplémentaire (classes absentes du tableau du notebook)\n"
+        "    if HOOKS.incompatibles is not None and HOOKS.incompatibles(a, b):\n        return True\n", ""),
+    12: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le placement\n"
+         "    valide = chargement_iata_valide(places+[candidat])\n    if valide and HOOKS.regles is not None:\n"
+         "        valide = HOOKS.regles(places+[candidat], palette)\n    return valide, support\n",
+         "    return chargement_iata_valide(places+[candidat]), support\n"),
+    23: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le chargement\n"
+         "    if not chargement_iata_valide(objets, tolerance):\n        return False\n"
+         "    return HOOKS.regles is None or HOOKS.regles(objets, palette)\n", "    return chargement_iata_valide(objets, tolerance)\n"),
+    32: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le chargement\n"
+         "    if not chargement_iata_valide(objets, precision):\n        return False\n"
+         "    return HOOKS.regles is None or HOOKS.regles(objets, palette)\n", "    return chargement_iata_valide(objets, precision)\n"),
+}
+
+
+def test_le_module_reprend_les_cellules_du_notebook_sans_modification():
+    """Chaque cellule de code du notebook (3 à 42, hors affichage) se retrouve dans ``notebook_cdp.py`` avec exactement le
+    même arbre syntaxique, aux quatre accroches « [APPLICATION] » près."""
+    import ast
+    import re
+
+    cellules = ["".join(c["source"]) for c in json.load(open(NOTEBOOK, encoding="utf-8"))["cells"]]
+    source = Path(notebook_cdp.__file__).read_text(encoding="utf-8")
+    source = source[:source.index("# Adaptation à l'application")]
+    morceaux = re.split(r"\n# =+\n# Notebook CDP_7, cellule (\d+) : [^\n]*\n# =+\n", source)
+    assert len(morceaux) % 2 == 1
+    du_module = {int(morceaux[i]): morceaux[i + 1] for i in range(1, len(morceaux), 2)}
+    assert sorted(du_module) == [n for n in range(3, 43) if n != 25]            # la cellule 25 ne fait qu'afficher
+    for numero, texte in du_module.items():
+        if numero in ACCROCHES:
+            avec, sans = ACCROCHES[numero]
+            assert texte.count(avec) == 1, numero
+            texte = texte.replace(avec, sans)
+        assert ast.dump(ast.parse(texte)) == ast.dump(ast.parse(cellules[numero - 1])), f"cellule {numero}"

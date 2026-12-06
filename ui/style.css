@@ -312,3 +312,7 @@ svg.plan-soute.compact .emplacement.indisponible .croix { stroke-width: 5; }
 svg.plan-soute .emplacement.modifie .cadre { stroke: #7c3aed; stroke-width: 3; }
 svg.plan-soute .marque-modifie { font: 700 16px "Segoe UI", Arial, sans-serif; fill: #7c3aed; }
 svg.plan-soute.compact .marque-modifie { font-size: 28px; }
+svg.plan-soute .gabarit-vide { fill: rgba(220, 38, 38, .35); pointer-events: none; }
+svg.plan-soute .gabarit-bas { fill: rgba(245, 158, 11, .30); pointer-events: none; }
+.zone-gabarit { margin-top: 10px; background: #fdf3e7; border-color: #f0c98e; }
+.zone-gabarit .grille-3 { align-items: end; }

@@ -30,12 +30,14 @@ def positions_disponibles(passagers: int, params: Parametres | None = None) -> i
     return len(params.emplacements_libres())
 
 
-def attribuer_emplacements(palettes: list, params: Parametres) -> None:
+def attribuer_emplacements(palettes: list, params: Parametres, sans_gabarit: bool = False) -> None:
     """Affecte aux palettes qui n'ont pas encore d'emplacement les emplacements libres de leur zone, dans l'ordre
     (soute d'abord, de l'avant vers l'arrière). Le moteur du notebook donne déjà à chaque palette l'emplacement dont il
-    a utilisé les caractéristiques. Une palette en trop (plus de palettes que d'emplacements libres) n'en a pas."""
+    a utilisé les caractéristiques. Une palette en trop (plus de palettes que d'emplacements libres) n'en a pas.
+    ``sans_gabarit`` : le moteur de relais, qui ne respecte pas le gabarit de la palette 8, n'utilise pas cet emplacement."""
     pris = {n for pal in palettes for n in pal.emplacements}
-    libres = {zone: [n for n in params.emplacements_libres(zone) if n not in pris] for zone in ("soute", "rampe")}
+    libres = {zone: [n for n in (params.emplacements_libres_sans_gabarit(zone) if sans_gabarit else params.emplacements_libres(zone))
+                     if n not in pris] for zone in ("soute", "rampe")}
     for pal in palettes:
         if pal.emplacements:
             continue
@@ -57,7 +59,7 @@ def plan_soute(params: Parametres, palettes: list | None = None) -> list[dict]:
         pal = occupe.get(n)
         plan.append({"numero": n, "zone": params.zone_emplacement(n), "etat": etat, "masse_max": t.masse_max,
                      "largeur": t.largeur, "longueur": t.longueur, "hauteur_max": t.hauteur_max,
-                     "modifie": params.modifications_emplacement(n) is not None,
+                     "modifie": params.modifications_emplacement(n) is not None, "gabarit": params.gabarit(n) is not None,
                      "palette": pal.numero if pal else None, "masse": round(pal.masse, 1) if pal else None})
     return plan
 

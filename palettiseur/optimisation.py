@@ -1,4 +1,4 @@
-"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_5``.
+"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_7``.
 
 Méthode d'optimisation
 ----------------------
@@ -568,8 +568,9 @@ def _construire(ordre: list[tuple[Colis, TypePalette]], params: Parametres, regl
             if limite_palettes is not None and len(chargements) >= limite_palettes:
                 return None
             type_ouvert, zone = type_force or type_min, zone_force
+            places_rampe = len(params.emplacements_libres_sans_gabarit("rampe"))     # le relais évite la palette 8 (gabarit)
             if type_force is None and positions >= params.places_soute and type_min.positions == 1 \
-                    and params.places_rampe > 0 and positions < params.places_soute + params.places_rampe:
+                    and places_rampe > 0 and positions < params.places_soute + places_rampe:
                 t_rampe = _type_rampe(params, type_min)
                 if colis.masse <= t_rampe.masse_max and tient_dans(colis, t_rampe.largeur, t_rampe.longueur,
                                                                    t_rampe.hauteur_max):
@@ -1164,24 +1165,34 @@ def _resume_statistiques(stats: dict) -> str:
 
 def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, note: str = "",
                         progression=None) -> Resultat:
-    """Pipeline de CDP_5 exécuté par le code du notebook : heuristique, VND, recentrage, tassement horizontal.
-    ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
+    """Pipeline de CDP_7 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, vérification des
+    appuis. ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
     sortie = nb.executer(max(0.2, params.temps_limite), progression=progression)
     res, etapes_nb, temps, controles = sortie["resultat"], sortie["etapes"], sortie["temps"], sortie["controles"]
-    chs = {nom: nb.vers_chargements(e) for nom, e in etapes_nb.items()}
+    chs = {nom: nb.vers_chargements(e) for nom, e in etapes_nb.items() if e.get("palettes")}
     chs["finale"] = nb.vers_chargements(res)
     heuristique = etapes_nb["heuristique"]["heuristique"]
-    essais = " ; ".join(
-        f"essai {e['ordre']}{' (plateformes)' if e.get('plateformes') else ''} → "
-        + (f"{e['palettes']} palette(s), {e['hauteur'] * 100:.0f} cm" if "palettes" in e
-           else f"échec sur le colis {e['echec_colis']}") for e in heuristique["essais"])
+
+    def libelle_essai(e):
+        nom = " (plateformes)" if e.get("plateformes") else " (module 120 × 80)" if e.get("schema_120_80") else ""
+        return (f"essai {e['ordre']}{nom} → "
+                + (f"{e['palettes']} palette(s), {e['hauteur'] * 100:.0f} cm" if "palettes" in e
+                   else f"échec sur le colis {e['echec_colis']}"))
+
+    essais = " ; ".join(libelle_essai(e) for e in heuristique["essais"])
+    strategies = heuristique.get("strategies") or []
     groupes = "regroupement par DAT : " + ("oui" if nb.params.regrouper_par_dat else "non")
+    if len(strategies) > 1:        # regroupement libre : le notebook essaie aussi les groupes de DAT et garde le meilleur
+        groupes += " (stratégies essayées : " + " ; ".join(
+            f"{b['strategie']} → " + (f"{b['palettes']} palette(s)" if b["reussie"] else "échec") for b in strategies) + ")"
     separes = res.get("dat_separes_incompatibilite", {})
+    nombre_a = sum(any(b.colis.classe == "ARME" for b in ch.boites) for ch in chs["heuristique"])
     journal = [_entree_journal(
         1, "Placement heuristique", heuristique["duree"],
-        note + f"Cinq essais du notebook : {essais}. Essai retenu : {heuristique['ordre_retenu']} ; "
-        f"{heuristique['positions_testees']} positions testées ; {groupes}"
-        + (f" ({len(separes)} DAT séparés en groupes compatibles à cause des incompatibilités)" if separes else "")
+        note + f"{len(heuristique['essais'])} essais du notebook : {essais}. Essai retenu : {heuristique['ordre_retenu']} ; "
+        f"{heuristique['positions_testees']} positions testées ; {groupes}. Les colis IATA à accès imposé touchent une "
+        f"face de largeur (x = ±L/2) ; armes sur {nombre_a} palette(s) (regroupement préféré, jamais imposé)"
+        + (f" ; {len(separes)} DAT séparés en groupes compatibles à cause des incompatibilités" if separes else "")
         + ".", chs["heuristique"], positions_testees=heuristique["positions_testees"],
         ordre_retenu=heuristique["ordre_retenu"])]
     vnd = res.get("vnd") or {}
@@ -1189,7 +1200,7 @@ def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, 
         stats = vnd["voisinages"]
         retablie = any(c.get("restauration") for c in controles)
         journal.append(_entree_journal(
-            2, "VND (transferts, replacements, échanges)", temps.get("vnd", 0.0),
+            2, "VND (reconstruction, transferts, replacements, échanges)", temps.get("vnd", 0.0),
             f"{len(vnd['historique'])} amélioration(s) acceptée(s) ; arrêt : {vnd['arret']} (budget "
             f"{vnd['limite_secondes']:g} s). {_resume_statistiques(stats)}. Chaque amélioration est contrôlée "
             f"indépendamment avant d'être acceptée ({len(vnd['anomalies'])} anomalie(s) rejetée(s))."
@@ -1197,26 +1208,37 @@ def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, 
             chs["apres_vnd"], ameliorations=len(vnd["historique"]), arret=vnd["arret"],
             palettes_avant=len(chs["heuristique"]), hauteur_avant=_bilan_phase(chs["heuristique"])["hauteurs"]))
     else:
-        journal.append(_entree_journal(2, "VND (transferts, replacements, échanges)", temps.get("vnd", 0.0),
+        journal.append(_entree_journal(2, "VND (reconstruction, transferts, replacements, échanges)", temps.get("vnd", 0.0),
                                        "Phase restaurée après un échec du contrôle indépendant : aucune amélioration "
                                        "conservée.", chs["apres_vnd"]))
     journal.append(_entree_journal(3, "Recentrage", temps.get("recentrage", 0.0),
                                    "Translation rigide de chaque tas vers le centre de la palette, sans changer ses "
-                                   "contacts.", chs["finale"]))
+                                   "contacts.", chs["apres_recentrage"]))
     local = res.get("tassement_local", {})
+    appuis = res.get("verification_appuis", {})
     journal.append(_entree_journal(
-        4, "Tassement horizontal", temps.get("tassement_horizontal", 0.0),
-        f"{local.get('nombre_passages', 0)} passage(s), {local.get('deplacement_total', 0.0):.3f} m de déplacement "
-        f"cumulé ; les coordonnées z restent fixes et le tas est recentré à la fin. Résultat final : {len(chs['finale'])} "
-        f"palette(s), hauteur globale {max((c.hauteur for c in chs['finale']), default=0.0):.1f} cm, somme des hauteurs "
-        f"{sum(c.hauteur for c in chs['finale']):.1f} cm ; {len(controles)} contrôle(s) indépendant(s) réussi(s). "
-        "Les recherches sont bornées : aucun optimum global n'est garanti.", chs["finale"]))
-    etapes = [
-        Etape("heuristique", "Phase 1 – placement heuristique", "Meilleur des cinq essais du notebook, avant la VND.",
+        4, "Tassement 3D", temps.get("tassement_3d", 0.0),
+        f"{local.get('nombre_passages', 0)} passage(s), {local.get('mouvements', 0)} déplacement(s) dont "
+        f"{local.get('descentes', 0)} descente(s) et {local.get('montees', 0)} montée(s), {local.get('deplacement_total', 0.0):.3f} m "
+        f"cumulés ; la hauteur d'une palette n'augmente jamais et le tas est recentré à la fin. Vérification des appuis "
+        f"({appuis.get('duree', 0.0):.2f} s) : {appuis.get('complets', 0)} colis à 100 %, {appuis.get('sans_gain_trouve', 0)} "
+        f"appuis partiels sans gain trouvé, {appuis.get('ameliorables', 0)} encore améliorables. Résultat final : "
+        f"{len(chs['finale'])} palette(s), hauteur globale {max((c.hauteur for c in chs['finale']), default=0.0):.1f} cm, "
+        f"somme des hauteurs {sum(c.hauteur for c in chs['finale']):.1f} cm ; {len(controles)} contrôle(s) "
+        "indépendant(s) réussi(s). Les recherches sont bornées : aucun optimum global n'est garanti.", chs["finale"]))
+    etapes = []
+    if "apres_iata" in chs:
+        etapes.append(Etape("apres_iata", "1 – IATA placés (partiel)",
+                            "Heuristique, état partiel : le dernier colis IATA à accès imposé vient d'être placé ; les autres "
+                            "colis ne le sont pas encore.", _vers_palettes(chs["apres_iata"])))
+    etapes += [
+        Etape("heuristique", "2 – Heuristique complète", "Meilleur essai du notebook, avant la VND.",
               _vers_palettes(chs["heuristique"])),
-        Etape("apres_vnd", "Phase 2 – après la VND", "Après les transferts, replacements et échanges de la VND.",
+        Etape("apres_vnd", "3 – Après la VND", "Après la reconstruction, les transferts, replacements et échanges.",
               _vers_palettes(chs["apres_vnd"])),
-        Etape("finale", "Solution finale", "Après recentrage et tassement horizontal.", _vers_palettes(chs["finale"]))]
+        Etape("apres_recentrage", "4 – Après le recentrage", "Après la translation rigide de chaque tas vers le centre.",
+              _vers_palettes(chs["apres_recentrage"])),
+        Etape("finale", "5 – Solution finale", "Après le tassement 3D.", _vers_palettes(chs["finale"]))]
     for e in etapes:
         attribuer_emplacements(e.palettes, params)
     return Resultat(etapes[-1].palettes, non_places, params, perf_counter() - debut, len(heuristique["essais"]),
@@ -1241,7 +1263,8 @@ def _optimiser_application(a_placer, non_places: list, params: Parametres, regle
         1, "Placement heuristique", info["duree"],
         note + f"{info['constructions']} construction(s) et {info['positions_testees']} positions testées. "
         f"Quatre premiers essais : {essais}. Meilleure construction : {len(chs)} palette(s). Le regroupement par DAT "
-        "n'est pas appliqué par ce moteur.", chs,
+        "n'est pas appliqué par ce moteur, qui n'applique pas non plus les caractéristiques propres à chaque emplacement et "
+        "n'utilise pas l'emplacement 8, dont il ne sait pas respecter le gabarit.", chs,
         constructions=info["constructions"], positions_testees=info["positions_testees"]))
     etapes = [Etape("heuristique", "Phase 1 – placement heuristique",
                     "Construction par points extrêmes avant toute amélioration.", _vers_palettes(chs))]
@@ -1290,6 +1313,6 @@ def _optimiser_application(a_placer, non_places: list, params: Parametres, regle
         "Les hauteurs sont améliorées géométriquement, sans preuve de minimum.", chs))
     etapes.append(Etape("finale", "Solution finale", "Après recentrage et tassement horizontal.", palettes))
     for e in etapes:
-        attribuer_emplacements(e.palettes, params)
+        attribuer_emplacements(e.palettes, params, sans_gabarit=True)
     return Resultat(palettes, non_places, params, perf_counter() - debut, info["constructions"], "heuristique", "ok",
                     etapes, journal)

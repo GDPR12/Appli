@@ -19,16 +19,15 @@ class ClasseColis:
     code: str
     libelle: str
     couleur: str          # couleur d'affichage (hex)
-    iata: bool            # étiquette IATA (pictogramme) -> posé contre un bord, visible depuis un côté
+    iata: bool            # étiquette IATA (pictogramme) -> accès imposé par une face de largeur (notebook CDP_7)
     description: str = ""
 
     @property
     def visible(self) -> bool:
-        """Doit rester visible depuis l'un des deux côtés : les classes IATA et, comme dans le notebook CDP_5, les
-        catégories artificielles « A » (armes) et « B » (pièces de sécurité d'armes), traitées comme des classes IATA
-        pour l'accessibilité latérale et la préférence pour les extrémités. Seules les vraies classes IATA ont en plus
-        l'obligation d'être posées contre un bord (réglage « IATA au bord »)."""
-        return self.iata or self.code in ("ARME", "SECU")
+        """Accès imposé par l'une des deux faces de largeur : les vraies classes IATA seulement. Dans le notebook CDP_7
+        (``necessite_acces_iata``), les catégories artificielles « A » (armes) et « B » (pièces de sécurité d'armes) ne
+        portent qu'une incompatibilité, sans accès latéral imposé."""
+        return self.iata
 
 
 # Ordre d'affichage du menu déroulant de l'interface.
@@ -56,9 +55,9 @@ CLASSES: list[ClasseColis] = [
     ClasseColis("9L",   "Piles / batteries au lithium (ancien code)",    "#4e9bd8", True,
                 "Même règle que la classe 9 ; conservé pour les listes déjà saisies."),
     ClasseColis("ARME", "Armement : arme (catégorie A)",                 "#5c6b2f", False,
-                "Doit voyager sur une autre palette que sa pièce de sécurité ; reste visible depuis un côté."),
+                "Doit voyager sur une autre palette que sa pièce de sécurité ; aucun accès latéral imposé. Les armes sont regroupées de préférence."),
     ClasseColis("SECU", "Armement : pièce de sécurité (catégorie B)",    "#a8b86b", False,
-                "Doit voyager sur une autre palette que l'arme ; reste visible depuis un côté."),
+                "Doit voyager sur une autre palette que l'arme ; aucun accès latéral imposé."),
 ]
 
 PAR_CODE: dict[str, ClasseColis] = {c.code: c for c in CLASSES}
@@ -73,8 +72,8 @@ def classe(code: str | None) -> ClasseColis:
 
 
 def classe_notebook(code: str | None):
-    """Code de classe de l'application -> champ ``iata`` du notebook CDP_5 : ``A`` (armes) et ``B`` (pièces de sécurité
-    d'armes) sont des catégories artificielles traitées comme des classes IATA ; 0 pour un colis ordinaire."""
+    """Code de classe de l'application -> champ ``iata`` du notebook CDP_7 : ``A`` (armes) et ``B`` (pièces de sécurité
+    d'armes) sont des catégories artificielles d'incompatibilité ; 0 pour un colis ordinaire."""
     code = (code or "").strip()
     return {"": 0, "ARME": "A", "SECU": "B", "9L": "9"}.get(code, code)
 

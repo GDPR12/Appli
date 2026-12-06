@@ -207,9 +207,31 @@ export class Vue3D {
     env.position.set(L / 2, W / 2, H / 2);
     env.computeLineDistances();
     groupe.add(env);
+    // Gabarit de la palette 8 (rampe) : l'avant est le côté y = 0. Vide à l'avant, puis volume interdit au-dessus de la
+    // hauteur limite sur la zone basse.
+    if (pal.gabarit) {
+      const g = pal.gabarit;
+      const volume = (y0, y1, z0, z1, couleur, nom) => {
+        const geo = new THREE.BoxGeometry(L, (y1 - y0) * CM, (z1 - z0) * CM);
+        const boite = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: couleur, transparent: true, opacity: 0.16, depthWrite: false }));
+        boite.position.set(L / 2, ((y0 + y1) / 2) * CM, ((z0 + z1) / 2) * CM);
+        boite.userData.gabarit = nom;
+        const contour = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: couleur }));
+        boite.add(contour);
+        groupe.add(boite);
+      };
+      const hauteurMax = pal.hauteur_max;
+      if (g.vide > 0) volume(0, g.vide, 0, hauteurMax, 0xdc2626, 'vide');
+      if (g.zone_basse > 0 && g.hauteur < hauteurMax) volume(g.vide, g.vide + g.zone_basse, g.hauteur, hauteurMax, 0xf59e0b, 'zone_basse');
+      const etiquette = spriteTexte(`AVANT · vide ${Math.round(g.vide)} cm, puis ${Math.round(g.hauteur)} cm max sur ${Math.round(g.zone_basse)} cm`,
+        { taille: 34, fond: 'rgba(180,83,9,0.92)', couleur: '#ffffff', devant: true });
+      etiquette.position.set(L / 2, -0.2, 0.1);
+      etiquette.scale.set(0.12 * etiquette.userData.ratio, 0.12, 1);
+      groupe.add(etiquette);
+    }
     // Couloirs : un de chaque côté (seulement s'il y a un espace réservé : pas de couloir avec la dérogation).
     // Les colis IATA sont posés contre ces bords.
-    const lateral = (pal.axe_cotes || 'y') === 'x';
+    const lateral = (pal.axe_cotes || 'x') === 'x';
     const positions = (lateral ? margeX : margeY) <= 0.005 ? []
       : lateral ? [[-margeX - 0.22, W / 2], [L + margeX + 0.22, W / 2]]
         : [[L / 2, -margeY - 0.22], [L / 2, W + margeY + 0.22]];

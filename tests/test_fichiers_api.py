@@ -62,5 +62,10 @@ def test_configuration():
     assert cfg["parametres"]["support_minimal"] == 0.8
     assert cfg["parametres"]["regrouper_par_dat"] is True and cfg["parametres"]["marge_hauteur"] == 5
     assert cfg["parametres"]["temps_limite"] == 180
-    assert next(c for c in cfg["classes"] if c["code"] == "ARME")["visible"] is True        # catégorie A du notebook
+    # catégories A et B de CDP_7 : plus d'accès imposé, seulement l'incompatibilité entre elles
+    assert next(c for c in cfg["classes"] if c["code"] == "ARME")["visible"] is False
     assert next(c for c in cfg["classes"] if c["code"] == "ARME")["iata"] is False
+    assert next(c for c in cfg["classes"] if c["code"] == "3")["visible"] is True
+    # gabarit de la palette 8 (croquis) : 32 cm vides, puis 90 cm limités à 69 cm
+    assert (p["gabarit_actif"], p["gabarit_vide"], p["gabarit_zone_basse"], p["gabarit_hauteur"]) == (True, 32, 90, 69)
+    assert p["axe_cotes"] == "x"

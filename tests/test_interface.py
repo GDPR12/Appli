@@ -90,7 +90,8 @@ def test_parcours_complet(app):
     # l'exemple du notebook en reprend les paramètres : 274 x 224 cm sans couloir, ni règles propres à l'application
     assert params["reduction_couloir"] == 0 and params["palettes_identiques"] is True and "iata_au_bord" not in params
     assert params["regrouper_par_dat"] is True and params["support_minimal"] == 0.8 and params["temps_limite"] == 180
-    assert params["longueur_palette"] == 224 and params["largeur_palette"] == 274 and params["axe_cotes"] == "y"
+    assert params["longueur_palette"] == 224 and params["largeur_palette"] == 274 and params["axe_cotes"] == "x"
+    assert params["gabarit_actif"] is False                                        # l'exemple du notebook n'a pas le gabarit
     assert params["masse_max_soute"] == 4536 and params["masse_max_rampe"] == 3000 and params["facteur_masse"] == 0
     page.evaluate("window.palettiseur.etat.parametres.temps_limite = 12")           # budget de la VND (notebook : 180 s)
 
@@ -101,7 +102,7 @@ def test_parcours_complet(app):
     assert page.is_disabled("#btn-optimiser")
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
     res = page.evaluate("({n: window.palettiseur.etat.resultat.palettes.length, err: window.palettiseur.etat.resultat.verification.filter(m => m.niveau === 'erreur').length, moteur: window.palettiseur.etat.resultat.moteur, h: window.palettiseur.etat.resultat.palettes.map(p => Math.round(p.hauteur)).sort()})")
-    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # 3 palettes avant la VND, 2 après 30 s
+    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # CDP_7 : 2 palettes dès l'heuristique
     assert page.is_hidden("#chargement") and page.is_enabled("#btn-optimiser") and page.is_hidden("#bilan-perime")
 
     # --- qualité des palettes (indicateurs de la visualisation du notebook) et plan de la soute
@@ -113,7 +114,7 @@ def test_parcours_complet(app):
     assert page.locator("#table-qualite thead th[data-palette]").count() == res["n"]        # une colonne par palette
     resume = page.inner_text("#qualite-resume")
     assert f"Palettes : {res['n']}" in resume and "Hauteur maximale" in resume and "Somme des hauteurs" in resume
-    assert page.locator("#qualite-etapes tbody tr").count() == 3                 # heuristique, après la VND, solution finale
+    assert page.locator("#qualite-etapes tbody tr").count() == 5                 # IATA placés, heuristique, VND, recentrage, finale
     assert page.locator("#plan-bilan g.emplacement").count() == 9 and page.locator("#plan-bilan g.occupe").count() == res["n"]
     # colonne de droite : informations sur les colis en haut, optimisation (bilan, vérification, journal, qualité) en bas
     ordre = page.evaluate("[...document.querySelectorAll('.panneau.droite > section')].filter(e => !e.hidden).map(e => e.id)")
@@ -127,18 +128,22 @@ def test_parcours_complet(app):
         page.wait_for_timeout(300)
         page.locator("#carte-qualite").screenshot(path=str(Path(capture_zone) / "qualite.png"))
     # --- étapes et journal
-    assert page.locator("button.etape").count() == 3                       # heuristique, après la VND, solution finale
+    assert page.locator("button.etape").count() == 5                       # IATA placés, heuristique, VND, recentrage, finale
     assert page.locator("#liste-journal li").count() == 4
-    assert "Cinq essais du notebook" in page.inner_text("#liste-journal")
+    assert "6 essais du notebook" in page.inner_text("#liste-journal")
     page.click("button.etape >> nth=0")
+    assert page.evaluate("window.palettiseur.etat.etape") == "apres_iata"
+    page.click("button.etape >> nth=1")
     assert page.evaluate("window.palettiseur.etat.etape") == "heuristique"
     assert "heuristique" in page.inner_text("#qualite-etape").lower()                    # le tableau suit l'étape affichée
     assert page.locator("#table-qualite thead th[data-palette]").count() == len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
     assert page.locator("button.onglet").count() == 1 + len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
     capture("etape_heuristique")
-    page.click("button.etape >> nth=1")
-    assert page.evaluate("window.palettiseur.etat.etape") == "apres_vnd"
     page.click("button.etape >> nth=2")
+    assert page.evaluate("window.palettiseur.etat.etape") == "apres_vnd"
+    page.click("button.etape >> nth=3")
+    assert page.evaluate("window.palettiseur.etat.etape") == "apres_recentrage"
+    page.click("button.etape >> nth=4")
     assert page.evaluate("window.palettiseur.etat.etape") == "finale"
     capture("vue_ensemble")
 
@@ -180,7 +185,7 @@ def test_parcours_complet(app):
     page.click("#btn-fiche")
     assert page.locator("#contenu-fiche .page-fiche").count() == 1
     fiche = page.inner_text("#contenu-fiche")
-    assert "CÔTÉ GAUCHE (y = 0)" in fiche and "CÔTÉ DROIT (y maximal)" in fiche and "Renversable" not in fiche   # pas de couloir
+    assert "CÔTÉ GAUCHE (x = 0)" in fiche and "CÔTÉ DROIT (x maximal)" in fiche and "Renversable" not in fiche   # pas de couloir
     page.evaluate("document.querySelector('#dlg-fiche').scrollTop = 0")
     capture("fiche_palette")
     page.click("#btn-fiche-fermer")
@@ -210,6 +215,8 @@ def test_parcours_complet(app):
     assert "4 536 kg max" in texte_svg(page, "#plan-parametres g.emplacement.soute")
     assert "3 000 kg max" in texte_svg(page, "#plan-parametres g.emplacement.rampe")
     assert "9 emplacement(s) libre(s)" in page.inner_text("#aide-plan")
+    page.check("[data-param=gabarit_actif]")                                     # la capture montre le gabarit actif
+    assert page.locator("#plan-parametres rect.gabarit-vide").count() == 1
     capture("parametres")
     page.click("#btn-params-annuler")
 
@@ -246,16 +253,16 @@ def test_parcours_complet(app):
     iata = page.evaluate("""() => window.palettiseur.etat.resultat.palettes.flatMap(p => p.placements)
         .filter(q => window.palettiseur.etat.classes[q.colis.classe]?.iata).map(q => q.acces_iata.length)""")
     assert len(iata) == 5 and all(a > 0 for a in iata)
-    # détail d'un colis dangereux et de sa palette : côté d'accès, couloir sur l'axe y du notebook
+    # détail d'un colis dangereux et de sa palette : côté d'accès, couloir sur l'axe x du notebook
     page.evaluate("window.palettiseur.selectionnerColis('0836')")
     panneau = page.inner_text("#contenu-colis")
     assert "étiquette visible" in panneau and "N° de série" in panneau
     assert "DAT12301531890" in panneau
     info_palette = page.inner_text("#contenu-palette")
-    assert "couloir de 14" in info_palette and "sur l'axe y" in info_palette and "274 × 196" in info_palette
+    assert "couloir de 14" in info_palette and "sur l'axe x" in info_palette and "246 × 224" in info_palette
     page.click("#btn-fiche")
     fiche = page.inner_text("#contenu-fiche")
-    assert "COULOIR GAUCHE (y = 0)" in fiche and "COULOIR DROIT (y maximal)" in fiche      # couloir de 14 cm de chaque côté
+    assert "COULOIR GAUCHE (x = 0)" in fiche and "COULOIR DROIT (x maximal)" in fiche      # couloir de 14 cm de chaque côté
     page.click("#btn-fiche-fermer")
     assert erreurs == []
 
@@ -565,3 +572,44 @@ def test_palettes_identiques_ou_aux_caracteristiques_propres(app):
     assert plan_calcul[0] == [1, 900, True] and plan_calcul[1] == [2, 4536, False] and plan_calcul[7] == [8, 2800, False]
     assert plan_calcul[8][2] is True
     page.evaluate("localStorage.clear()")
+
+
+def test_gabarit_de_la_palette_8(app):
+    """Paramètres du gabarit (32 cm vides, 90 cm à 69 cm), marque sur le plan, calcul sur la rampe et volumes en 3D."""
+    page, serveur = app
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.evaluate("localStorage.clear()")
+    page.reload()
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    erreurs_js = []
+    page.on("pageerror", lambda e: erreurs_js.append(str(e)))
+    page.evaluate("""window.palettiseur.etat.colis = Array.from({length: 14}, (_, i) => ({numero: 'c' + i, longueur: 60 + (i % 3) * 10,
+        largeur: 40, hauteur: 30 + (i % 4) * 15, masse: 40, classe: i == 0 ? '3' : '', quantite: 1}));
+        window.palettiseur.etat.parametres.temps_limite = 2;
+        window.palettiseur.etat.parametres.emplacements_indisponibles = [1, 2, 3, 4, 5, 6, 7]""")
+    page.click("#btn-parametres")
+    assert page.is_checked("[data-param=gabarit_actif]")
+    assert [page.input_value(f"[data-param=gabarit_{k}]") for k in ("vide", "zone_basse", "hauteur")] == ["32", "90", "69"]
+    assert page.input_value("[data-param=axe_cotes]") == "x"
+    assert page.locator("#plan-parametres g.emplacement[data-numero='8'] rect.gabarit-vide").count() == 1
+    assert page.locator("#plan-parametres g.emplacement rect.gabarit-vide").count() == 1          # la palette 8 seulement
+    page.click("[data-param=gabarit_actif]")                                                         # décoché : plus de marque
+    page.wait_for_function("document.querySelectorAll('#plan-parametres rect.gabarit-vide').length === 0")
+    page.click("[data-param=gabarit_actif]")
+    page.wait_for_function("document.querySelectorAll('#plan-parametres rect.gabarit-vide').length === 1")
+    page.click("#btn-params-ok")
+    page.click("#btn-optimiser")
+    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
+    res = page.evaluate("window.palettiseur.etat.resultat")
+    assert res["palettes"][0]["emplacements"] == [8] and res["palettes"][0]["gabarit"] == {"vide": 32, "zone_basse": 90, "hauteur": 69}
+    assert [m for m in res["verification"] if m["niveau"] == "erreur"] == []
+    assert min(q["y"] for q in res["palettes"][0]["placements"]) >= 32 - 1e-6
+    page.click(".onglet[data-palette='1']")
+    page.wait_for_timeout(500)
+    volumes = page.evaluate("""() => { const v = window.palettiseur.vue(); const noms = [];
+        v.scene.traverse(o => { if (o.userData && o.userData.gabarit) noms.push(o.userData.gabarit); }); return noms.sort(); }""")
+    assert volumes == ["vide", "zone_basse"]
+    assert "Gabarit" in page.inner_text("#contenu-palette") and "32 cm" in page.inner_text("#contenu-palette")
+    capturer(page, "gabarit_palette_8")
+    assert erreurs_js == []

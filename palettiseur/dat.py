@@ -1,4 +1,4 @@
-"""Regroupement des colis par DAT (partition du notebook ``CDP_5``).
+"""Regroupement des colis par DAT (partition du notebook ``CDP_7``).
 
 Les colis d'un même DAT voyagent ensemble sur une palette, sauf si leurs classes sont incompatibles : le DAT est alors
 divisé en sous-groupes compatibles, par une coloration gloutonne du graphe d'incompatibilité (classes les plus

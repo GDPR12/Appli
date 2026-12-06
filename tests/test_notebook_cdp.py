@@ -1,4 +1,4 @@
-"""Moteur du notebook CDP_5 (``notebook_cdp.py``) : parité avec le notebook, regroupement par DAT, catégories A et B,
+"""Moteur du notebook CDP_7 (``notebook_cdp.py``) : parité avec le notebook, regroupement par DAT, catégories A et B,
 règles de l'application branchées sur le code du notebook, repli vers le moteur de l'application."""
 
 import random
@@ -17,7 +17,7 @@ R = regles()
 
 
 def lot_cdp():
-    """Les 54 colis du notebook CDP_5 (exemple « CDP »), avec ses paramètres."""
+    """Les 54 colis du notebook CDP_7 (exemple « CDP »), avec ses paramètres."""
     ex = api.exemple("cdp")
     return [Colis.depuis_dict(c) for c in ex["colis"]], Parametres.depuis_dict(ex["parametres"])
 
@@ -38,7 +38,7 @@ def test_exemple_cdp_est_celui_du_notebook():
     assert classes == {"": 25, "ARME": 14, "SECU": 10, "3": 3, "9": 1, "2.2": 1}
     assert len({c.dat for c in lot}) == 27
     assert p.moteur == "notebook" and p.reduction_couloir == 0 and p.support_minimal == 0.8
-    assert p.regrouper_par_dat and p.marge_hauteur == 5
+    assert p.regrouper_par_dat and p.marge_hauteur == 5 and not p.gabarit_actif
 
 
 def test_pipeline_complet_sur_l_exemple_du_notebook():
@@ -47,14 +47,13 @@ def test_pipeline_complet_sur_l_exemple_du_notebook():
     p.temps_limite = 8
     res = opt.optimiser(lot, p)
     assert res.moteur == "notebook" and not res.non_places
-    assert [e.cle for e in res.etapes] == ["heuristique", "apres_vnd", "finale"]
+    assert [e.cle for e in res.etapes] == ["apres_iata", "heuristique", "apres_vnd", "apres_recentrage", "finale"]
     assert [j["phase"] for j in res.journal] == [1, 2, 3, 4]
-    assert [j["titre"] for j in res.journal][:2] == ["Placement heuristique", "VND (transferts, replacements, échanges)"]
+    assert [j["titre"] for j in res.journal][:2] == ["Placement heuristique", "VND (reconstruction, transferts, replacements, échanges)"]
     assert erreurs(res) == []
-    n = [len(e.palettes) for e in res.etapes]
-    assert n[0] == 3 and n[1] <= n[0] and n[2] == n[1]                    # la VND ne dégrade pas le nombre de palettes
-    assert "essai 2" in res.journal[0]["texte"] and "Essai retenu : 2" in res.journal[0]["texte"]
-    assert "4 contrôle(s) indépendant(s)" in res.journal[3]["texte"]
+    n = [len(e.palettes) for e in res.etapes[1:]]
+    assert n[0] == 2 and n[1] <= n[0] and n[2] == n[1] == n[3]            # la VND ne dégrade pas le nombre de palettes
+    assert "essai 6" in res.journal[0]["texte"] and "Essai retenu : 6" in res.journal[0]["texte"]
     # regroupement par DAT respecté : aucun DAT n'est réparti sur plusieurs palettes sauf scission par incompatibilité
     assert not [m for m in verifier(res) if m.code == "dat_reparti"]
 
@@ -66,9 +65,9 @@ def test_conversions_de_classes():
     assert [classe_application(v) for v in (0, "A", "B", "3", None)] == ["", "ARME", "SECU", "3", ""]
 
 
-def test_armes_et_pieces_de_securite_doivent_rester_visibles():
-    """Comme dans le notebook, les catégories A et B déclenchent l'accessibilité latérale (sans être posées au bord)."""
-    assert classe_de("ARME").visible and classe_de("SECU").visible and not classe_de("ARME").iata
+def test_armes_et_pieces_de_securite_n_ont_pas_d_acces_impose():
+    """CDP_7 : les catégories A et B n'ont plus d'accès latéral imposé ; seule leur incompatibilité mutuelle demeure."""
+    assert not classe_de("ARME").visible and not classe_de("SECU").visible and not classe_de("ARME").iata
     assert classe_de("3").visible and classe_de("3").iata and not classe_de("").visible
     rng = random.Random(3)
     lot = [Colis(f"C{i}", rng.randint(30, 80), rng.randint(30, 70), rng.randint(20, 50), rng.randint(5, 60),
@@ -76,13 +75,26 @@ def test_armes_et_pieces_de_securite_doivent_rester_visibles():
     for moteur in ("heuristique", "notebook"):
         res = opt.optimiser(lot, Parametres(moteur=moteur, temps_limite=2, regrouper_par_dat=False))
         assert not res.non_places and erreurs(res) == []
-        for pal in res.palettes:
-            for pl in pal.placements:
-                if pl.colis.classe in ("ARME", "SECU"):
-                    assert cotes_visibles(pl, pal.placements, pal.type.axe_cotes), (moteur, pl.colis.numero)
         # l'arme et sa pièce de sécurité ne partagent jamais une palette
         for pal in res.palettes:
             assert not {"ARME", "SECU"} <= {pl.colis.classe for pl in pal.placements}
+
+
+def test_les_colis_iata_touchent_une_extremite_de_l_axe_x():
+    """CDP_7 : pendant l'heuristique, un colis IATA à accès imposé est collé à l'une des deux faces x = ±L/2."""
+    lot = [Colis(f"i{i}", 60, 40, 40, 30, classe="3") for i in range(3)] + [Colis(f"o{i}", 50, 40, 30, 20) for i in range(6)]
+    p = Parametres(temps_limite=1, gabarit_actif=False)
+    a_placer, _ = opt._preparer(lot, p)
+    ctx = notebook_cdp.Contexte(a_placer, p, R)
+    with ctx.actif():
+        res = notebook_cdp.choisir_heuristique(ctx.colis_nb, ctx.palettes_nb)
+        assert notebook_cdp.verifier_iata_aux_extremites(res["palettes"], ctx.palettes_nb) is True
+        for charge in res["palettes"]:
+            palette = next(q for q in ctx.palettes_nb if q["id"] == charge["id"])
+            for o in charge["colis"]:
+                if o["iata"] == "3":
+                    assert min(abs(o["x"] - o["l_place"] / 2 + palette["L"] / 2),
+                               abs(o["x"] + o["l_place"] / 2 - palette["L"] / 2)) < 1e-6
 
 
 def test_partition_par_dat_comme_le_notebook():
@@ -145,7 +157,7 @@ def test_les_accroches_ne_restent_pas_branchees():
     assert notebook_cdp.support_minimal == 0.80 and notebook_cdp.regrouper_par_DAT is True and notebook_cdp.marge_hauteur == 0.05
 
 
-@pytest.mark.parametrize("axe", ["y", "x"])
+@pytest.mark.parametrize("axe", ["x", "y"])
 def test_le_notebook_applique_les_regles_de_l_application(axe):
     """Couloir, lourd sur léger, fragile, armes et visibilité des colis IATA, sur l'axe des côtés choisi."""
     rng = random.Random(4)
@@ -175,13 +187,13 @@ def test_conversion_des_coordonnees_selon_l_axe_des_cotes():
     px, py = Parametres(axe_cotes="x"), Parametres(axe_cotes="y")
     ctx_x = notebook_cdp.Contexte([(c, px.types_palettes()[0]) for c in lot], px, R)
     ctx_y = notebook_cdp.Contexte([(c, py.types_palettes()[0]) for c in lot], py, R)
-    assert ctx_x.palettes_nb[0]["L"] == pytest.approx(2.24) and ctx_x.palettes_nb[0]["W"] == pytest.approx(2.74)
-    assert ctx_y.palettes_nb[0]["L"] == pytest.approx(2.74) and ctx_y.palettes_nb[0]["W"] == pytest.approx(2.24)
+    assert ctx_x.palettes_nb[0]["L"] == pytest.approx(2.74) and ctx_x.palettes_nb[0]["W"] == pytest.approx(2.24)
+    assert ctx_y.palettes_nb[0]["L"] == pytest.approx(2.24) and ctx_y.palettes_nb[0]["W"] == pytest.approx(2.74)
     brut = {"palettes": [{"id": 1, "colis": [
         {"id": "0836", "m": 15, "iata": "9", "x": 0.4, "y": -0.3, "z": 0.075, "l_place": 0.45, "w_place": 0.3, "h_place": 0.15}]}]}
-    b = ctx_x.vers_chargements(brut)[0].boites[0]
-    assert (round(b.x1, 6), round(b.y1, 6), round(b.dx, 6), round(b.dy, 6)) == (92, 129.5, 30, 45)
     b = ctx_y.vers_chargements(brut)[0].boites[0]
+    assert (round(b.x1, 6), round(b.y1, 6), round(b.dx, 6), round(b.dy, 6)) == (92, 129.5, 30, 45)
+    b = ctx_x.vers_chargements(brut)[0].boites[0]
     assert (round(b.x1, 6), round(b.y1, 6), round(b.dx, 6), round(b.dy, 6)) == (137 + 40 - 22.5, 112 - 30 - 15, 45, 30)
 
 
@@ -210,12 +222,12 @@ def test_palettes_aux_caracteristiques_differentes_dans_le_notebook():
 def test_le_notebook_s_execute_sans_accroche_par_defaut():
     """Sans règle du projet, aucune accroche n'est branchée : le code du notebook s'exécute seul (même vitesse)."""
     lot = [Colis(f"c{i}", 60, 40, 40, 30) for i in range(6)]
-    for kw, attendu in (({}, False), ({"facteur_masse": 1}, True)):
+    for kw, attendu in (({"gabarit_actif": False}, False), ({"gabarit_actif": False, "facteur_masse": 1}, True), ({}, True)):
         p = Parametres(temps_limite=1, **kw)
         ctx = notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R)
         with ctx.actif():
             assert (notebook_cdp.HOOKS.regles is not None) is attendu
     lot[0].fragile = True
-    p = Parametres(temps_limite=1)
+    p = Parametres(temps_limite=1, gabarit_actif=False)
     with notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R).actif():
         assert notebook_cdp.HOOKS.regles is not None                   # un colis fragile exige la règle

@@ -544,7 +544,7 @@ function afficherJournal() {
   carte.hidden = !res || !(res.journal && res.journal.length);
   $('#separateur-journal').hidden = carte.hidden;
   if (carte.hidden) return;
-  const cibles = { 1: 'heuristique', 2: 'apres_vnd', 4: 'finale' };
+  const cibles = { 1: 'heuristique', 2: 'apres_vnd', 3: 'apres_recentrage', 4: 'finale' };
   for (const j of res.journal) {
     const li = document.createElement('li');
     li.className = j.ignoree ? 'ignoree' : '';
@@ -626,7 +626,7 @@ function afficherBilan() {
     ligne(`Passagers (${b.passagers})`, `${nombre(b.masse_passagers)} kg`),
     ligne('Hauteur globale', `${nombre(b.hauteur_globale)} cm`),
     ligne('Somme des hauteurs', `${nombre(b.somme_hauteurs)} cm`),
-    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_5' : 'moteur de relais (hors notebook)'}`),
+    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_7' : 'moteur de relais (hors notebook)'}`),
   ].join('');
   $('#boutons-export').hidden = false;
   $('#info-export').hidden = true;
@@ -660,7 +660,7 @@ function afficherQualite() {
     ['Colis', ({ m }) => m.nombre_colis],
     ['Masse (kg)', ({ m }) => `${nombre(m.masse, 1)}${barre(m.taux_masse)}`, 'sur la charge maximale de la palette'],
     ['Hauteur (m)', ({ m }) => formatM(m.hauteur)],
-    ['Compacité (%)', ({ m }) => `${formatPct(m.compacite)}${barre(m.compacite)}`, 'volume des colis / volume de leur boîte englobante'],
+    ['Compacité pavé (%)', ({ m }) => `${formatPct(m.compacite)}${barre(m.compacite)}`, 'volume des colis / volume du plus petit pavé qui les englobe (mesure descriptive)'],
     ['Remplissage volumique (%)', ({ m }) => `${formatPct(m.remplissage_volumique)}${barre(m.remplissage_volumique)}`, 'volume des colis / volume total disponible de la palette'],
     ['Surface au sol (%)', ({ m }) => `${formatPct(m.taux_surface_sol)}${barre(m.taux_surface_sol)}`, 'surface réellement couverte au sol, en part du plateau'],
     ['Centre de masse x (m)', ({ m }) => formatSigne(m.centre_masse_x), 'depuis le centre du plateau'],
@@ -701,6 +701,7 @@ function afficherInfoPalette(numero) {
     <dt>Dimensions utiles</dt><dd>${nombre(p.largeur)} × ${nombre(p.longueur)} × ${nombre(p.hauteur_max)} cm${p.marge_x || p.marge_y ? ` <span class="aide">(plateau ${nombre(p.largeur_physique)} × ${nombre(p.longueur_physique)} cm, couloir de ${nombre(p.axe_cotes === 'x' ? p.marge_x : p.marge_y, 1)} cm de chaque côté, sur l'axe ${p.axe_cotes})</span>` : ''}</dd>
     <dt>Charge</dt><dd>${nombre(p.masse, 1)} / ${nombre(p.masse_max)} kg<div class="barre-jauge"><span class="${tauxMasse > 1 ? 'mauvais' : ''}" style="width:${Math.min(100, tauxMasse * 100)}%"></span></div></dd>
     <dt>Colis</dt><dd>${p.nombre_colis}</dd>
+    ${p.gabarit ? `<dt>Gabarit (palette 8)</dt><dd>avant vide sur ${nombre(p.gabarit.vide)} cm, puis ${nombre(p.gabarit.hauteur)} cm de haut au plus sur ${nombre(p.gabarit.zone_basse)} cm</dd>` : ''}
     <dt>Classes présentes</dt><dd class="chips">${chips}</dd>
   </dl></div>`;
 }
@@ -912,8 +913,18 @@ function plan2D(p) {
     : `<rect x="0" y="0" width="${W}" height="${dy}" fill="#9aa3ad"/><rect x="0" y="${H - dy}" width="${W}" height="${dy}" fill="#9aa3ad"/>
        <text x="${W / 2}" y="${H + 9}" font-size="9" text-anchor="middle" font-family="Arial">${nom} GAUCHE (y = 0)</text>
        <text x="${W / 2}" y="-3" font-size="9" text-anchor="middle" font-family="Arial">${nom} DROIT (y maximal)</text>`;
+  // Gabarit de la palette 8 : l'avant est le bas du plan (y = 0) ; vide en rouge, zone basse en orange
+  let gabarit = '';
+  if (p.gabarit) {
+    const g = p.gabarit, yAvant = H - dy;
+    const vide = g.vide * ech, basse = g.zone_basse * ech;
+    gabarit = `<rect x="${dx}" y="${yAvant - vide}" width="${W - 2 * dx}" height="${vide}" fill="rgba(220,38,38,.28)" stroke="#dc2626" stroke-dasharray="4 3"/>
+      <rect x="${dx}" y="${yAvant - vide - basse}" width="${W - 2 * dx}" height="${basse}" fill="rgba(245,158,11,.25)" stroke="#f59e0b" stroke-dasharray="4 3"/>
+      <text x="${W / 2}" y="${yAvant - vide / 2 + 3}" font-size="9" text-anchor="middle" font-family="Arial" fill="#991b1b">AVANT · VIDE ${nombre(g.vide)} cm</text>
+      <text x="${W / 2}" y="${yAvant - vide - basse / 2 + 3}" font-size="9" text-anchor="middle" font-family="Arial" fill="#92400e">hauteur ≤ ${nombre(g.hauteur)} cm sur ${nombre(g.zone_basse)} cm</text>`;
+  }
   return `<svg class="plan-2d" width="${W + 40}" height="${H + 20}" viewBox="-20 -10 ${W + 40} ${H + 20}" xmlns="http://www.w3.org/2000/svg">
-    <rect x="0" y="0" width="${W}" height="${H}" fill="#eef1f5" stroke="#14213d" stroke-width="2"/>${bandes}${rects}
+    <rect x="0" y="0" width="${W}" height="${H}" fill="#eef1f5" stroke="#14213d" stroke-width="2"/>${bandes}${gabarit}${rects}
   </svg>`;
 }
 function ouvrirFiche() {
@@ -937,7 +948,7 @@ function ouvrirFiche() {
         <div><div class="cle">Charge maximale (kg)</div><div class="valeur">${nombre(p.masse_max)}</div></div>
         <div><div class="cle">Hauteur (cm)</div><div class="valeur">${nombre(p.hauteur, 1)}</div></div>
         <div><div class="cle">Colis</div><div class="valeur">${p.nombre_colis}</div></div>
-        <div><div class="cle">Compacité (%)</div><div class="valeur">${formatPct(p.indicateurs.compacite)}</div></div>
+        <div><div class="cle">Compacité pavé (%)</div><div class="valeur">${formatPct(p.indicateurs.compacite)}</div></div>
         <div><div class="cle">Remplissage volumique (%)</div><div class="valeur">${formatPct(p.indicateurs.remplissage_volumique)}</div></div>
         <div><div class="cle">Décalage du centre de masse (m)</div><div class="valeur">${formatM(p.indicateurs.decalage_horizontal)}</div></div>
         <div><div class="cle">Emplacement(s)</div><div class="valeur">${p.emplacements.length ? p.emplacements.join(', ') : '—'}</div></div>

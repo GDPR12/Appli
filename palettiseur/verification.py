@@ -103,6 +103,20 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
     for avert, numeros in notes.items():
         msgs.append(Message("avertissement", "iata_note", f"Palette {n}, colis {', '.join(numeros)} : {avert}",
                             n, numeros))
+    # Gabarit de la palette 8 (rampe) : vide à l'avant, puis zone basse de hauteur limitée
+    for numero in pal.emplacements:
+        g = params.gabarit(numero)
+        if not g:
+            continue
+        for p in pls:
+            if p.y < g["vide"] - jeu:
+                msgs.append(Message("erreur", "gabarit", f"Colis {p.colis.numero} : posé dans les {g['vide']:g} premiers cm "
+                                    f"à l'avant de la palette {n} (emplacement {numero}), qui doivent rester vides.", n,
+                                    [p.colis.numero]))
+            elif p.y < g["vide"] + g["zone_basse"] - jeu and p.z2 > g["hauteur"] + jeu:
+                msgs.append(Message("erreur", "gabarit", f"Colis {p.colis.numero} : sommet à {p.z2:g} cm, au-dessus de la limite "
+                                    f"de {g['hauteur']:g} cm entre {g['vide']:g} et {g['vide'] + g['zone_basse']:g} cm de "
+                                    f"l'avant de la palette {n} (emplacement {numero}).", n, [p.colis.numero]))
     # Répartition du poids sur la surface (préférence)
     if pls and pal.taux_occupation_sol() < 0.5 and pal.hauteur > 0 and len(pls) > 2:
         msgs.append(Message("avertissement", "surface", f"Palette {n} : seulement {pal.taux_occupation_sol():.0%} "
@@ -111,7 +125,7 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
 
 
 def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparation) -> list[Message]:
-    """Regroupement par DAT (notebook CDP_5) : un sous-groupe compatible d'un DAT reste sur une seule palette."""
+    """Regroupement par DAT (notebook CDP_7) : un sous-groupe compatible d'un DAT reste sur une seule palette."""
     if not params.regrouper_par_dat:
         return []
     placements = [(pal.numero, pl.colis) for pal in resultat.palettes for pl in pal.placements]

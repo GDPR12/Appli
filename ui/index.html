@@ -195,7 +195,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <p class="aide" id="qualite-legende">Compacité : volume des colis / enveloppe du tas. Remplissage : volume des colis / volume total disponible de la palette. Décalage : distance horizontale entre le centre de masse des colis et le centre du plateau (0 = centré).</p>
+      <p class="aide" id="qualite-legende">Compacité pavé : volume des colis / plus petit pavé qui les englobe (mesure descriptive). Remplissage : volume des colis / volume total disponible de la palette. Décalage : distance horizontale entre le centre de masse des colis et le centre du plateau (0 = centré).</p>
       <div id="qualite-etapes"></div>
     </section>
   </aside>
@@ -213,7 +213,7 @@
         <label class="case" title="regrouper_par_DAT : un DAT sans conflit reste sur une palette ; un DAT contenant des classes incompatibles est divisé en sous-groupes compatibles. Le moteur rapide de l'application ne l'applique pas."><input type="checkbox" data-param="regrouper_par_dat"> Regrouper les colis d'un même DAT <small>regrouper_par_DAT</small></label>
         <label title="support_minimal du notebook : fraction minimale de la base d'un colis qui doit reposer sur quelque chose (80 %)">Support minimal de la base (%) <small>support_minimal</small><input type="number" data-param="support_minimal" data-pourcent="1" step="any" min="10" max="100"></label>
         <label title="marge_hauteur du notebook, cinquième essai de l'heuristique seulement : écart maximal de base au-dessus de la base minimale admissible (0 interdit tout écart)">Marge de hauteur du 5e essai (cm) <small>marge_hauteur</small><input type="number" data-param="marge_hauteur" step="any" min="0"></label>
-        <p class="aide">La méthode d'optimisation est celle du notebook, exécutée à la lettre (heuristique à cinq essais, VND, recentrage, tassement horizontal).</p>
+        <p class="aide">La méthode d'optimisation est celle du notebook, exécutée à la lettre (heuristique à six essais, VND, recentrage, tassement 3D).</p>
       </fieldset>
       <fieldset class="large" id="fieldset-emplacements">
         <legend>Emplacements de palettes · 7 en soute, 2 sur la rampe</legend>
@@ -241,6 +241,16 @@
             </div>
           </div>
         </div>
+        <div class="zone zone-gabarit" id="zone-gabarit">
+          <h3>Gabarit de la palette 8 · rampe</h3>
+          <label class="case" title="Croquis du projet : l'avant de la palette 8 est vide, puis la hauteur des colis est limitée sur une première zone. Mesures prises depuis l'avant de l'avion (côté y = 0 de la palette)."><input type="checkbox" data-param="gabarit_actif"> Appliquer le gabarit à la palette 8</label>
+          <div class="grille-3">
+            <label title="Longueur laissée vide à l'avant de la palette 8">Vide à l'avant (cm)<input type="number" data-param="gabarit_vide" step="any" min="0"></label>
+            <label title="Longueur de la zone basse qui suit le vide">Zone basse (cm)<input type="number" data-param="gabarit_zone_basse" step="any" min="0"></label>
+            <label title="Hauteur maximale d'un colis dans la zone basse">Hauteur max (cm)<input type="number" data-param="gabarit_hauteur" step="any" min="0"></label>
+          </div>
+          <p class="aide">Au-delà de la zone basse, toute la hauteur de la palette est utilisable. Le moteur de relais (BIPAL / TRIPAL) n'utilise pas cet emplacement.</p>
+        </div>
         <div class="zone zone-modifiees" id="zone-modifiees" hidden>
           <h3>Emplacements aux caractéristiques différentes</h3>
           <p class="aide">Cochez les emplacements à modifier : seuls ceux-là changent, les autres gardent les caractéristiques de leur zone.</p>
@@ -253,8 +263,8 @@
         <p class="aide">Désactivées par défaut : le notebook ne les connaît pas, et le résultat s'écarte alors du sien.</p>
         <button type="button" class="secondaire petit" id="btn-regles-projet" title="Couloir de 14 cm par côté, aucun colis lourd sur un colis plus léger">Appliquer les règles du projet</button>
         <label title="Espace laissé libre pour le couloir sur chacun des deux côtés ; 0 = pas de couloir. Les colis de plus grande dimension sont placés dans la zone restante.">Couloir à laisser, par côté (cm)<input type="number" data-param="reduction_couloir" step="any" min="0"></label>
-        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook utilise l'axe y.">Côtés du couloir et des colis IATA
-          <select data-param="axe_cotes"><option value="y">Axe y (notebook)</option><option value="x">Axe x</option></select></label>
+        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook CDP_7 utilise l'axe x (274 cm) : ses colis IATA touchent l'une des deux faces de largeur.">Côtés du couloir et des colis IATA
+          <select data-param="axe_cotes"><option value="x">Axe x, 274 cm (notebook)</option><option value="y">Axe y, 224 cm</option></select></label>
         <p class="aide" id="aide-largeur-utile"></p>
         <label title="1,0 = un colis ne peut être posé que sur des colis au moins aussi lourds que lui ; 0 = pas de règle">Facteur masse dessus / dessous<input type="number" data-param="facteur_masse" step="any" min="0"></label>
         <label class="case"><input type="checkbox" data-param="autoriser_bipal"> Autoriser les BIPAL (2 palettes accouplées)</label>

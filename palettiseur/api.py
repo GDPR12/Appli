@@ -43,7 +43,7 @@ EXEMPLES = [
                     "dangereuses (classes 9, 3 et 2.2)."},
     {"cle": "cdp", "titre": "CDP – 54 colis du notebook",
      "description": "Les 54 colis de la cellule 2 du notebook (numéros à 4 chiffres, DAT, catégories A et B) avec ses "
-                    "paramètres : 3 palettes après l'heuristique, 2 après la VND."},
+                    "paramètres (CDP_7), sans le gabarit de la palette 8."},
     {"cle": "iata", "titre": "Mixte – matières dangereuses, armement et BIPAL",
      "description": "Liste variée : classes IATA incompatibles, armement, fragiles et un colis de 3 m."},
 ]
@@ -69,6 +69,7 @@ def _palettes_dict(palettes, params: Parametres) -> list[dict]:
     res = []
     for pal in palettes:
         d = pal.vers_dict(*params.plateau_physique(pal.type))
+        d["gabarit"] = next((g for g in (params.gabarit(n) for n in pal.emplacements) if g), None)   # palette 8 (rampe)
         for placement, dict_placement in zip(pal.placements, d["placements"]):
             if classe_de(placement.colis.classe).visible:
                 # côtés d'où l'étiquette est visible, et bord contre lequel le colis est posé (sur l'axe des côtés)
@@ -132,9 +133,11 @@ def lancer_optimisation(liste_colis: list[dict], parametres: dict | None, progre
 LIBELLES_PHASES = {
     "preparation": "Préparation des colis",
     "heuristique": "Phase 1 – placement heuristique",
-    "vnd": "Phase 2 – VND (transferts, replacements, échanges)",
+    "vnd": "Phase 2 – VND (reconstruction, transferts, replacements, échanges)",
     "recentrage": "Phase 3 – recentrage",
     "tassement_horizontal": "Phase 4 – tassement horizontal",
+    "tassement_3d": "Phase 4 – tassement 3D",
+    "verification_appuis": "Phase 4 – vérification des appuis",
     "resultat": "Mise en forme du résultat",
 }
 _TRAVAUX: dict[str, dict] = {}

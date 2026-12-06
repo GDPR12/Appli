@@ -238,7 +238,7 @@ def test_normaliser_zones_repasse_en_soute():
 # --------------------------------------------------------------------------- pipeline complet
 
 def test_resultat_contient_etapes_et_journal():
-    """Moteur rapide : mêmes étapes et mêmes quatre phases que le pipeline de CDP_5 (heuristique, VND, recentrage,
+    """Moteur rapide : mêmes étapes et mêmes quatre phases que le pipeline de CDP_7 (heuristique, VND, recentrage,
     tassement horizontal)."""
     res = opt.optimiser([colis(i, 30, l=60, w=40, h=40) for i in range(10)], params(moteur="heuristique", temps_limite=1.0))
     assert res.moteur == "heuristique"

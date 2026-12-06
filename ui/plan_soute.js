@@ -42,6 +42,7 @@ export function emplacementsPlan(p, versions, palettes = null) {
       etat: marques.has(n) ? 'indisponible' : sieges.has(n) ? 'passagers' : 'libre',
       masse_max: propre && Number.isFinite(Number(propre.masse_max)) ? Number(propre.masse_max) : masseZone,
       modifie: !!propre,
+      gabarit: !!(p.gabarit_actif !== false && p.positions_rampe > 0 && n === nSoute + 1),
       palette: occupe[n] ? occupe[n].numero : null,
       masse: occupe[n] ? occupe[n].masse : null,
     };
@@ -82,12 +83,16 @@ export function dessinerPlanSoute(conteneur, emplacements, { surClic = null, tit
       transform: `translate(${x} ${y})` });
     const libelle = e.palette
       ? `Emplacement ${e.numero} (${e.zone}) : palette ${e.palette}, ${Math.round(e.masse).toLocaleString('fr-FR')} kg sur ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg`
-      : `Emplacement ${e.numero} (${e.zone}${e.modifie ? ', caractéristiques propres' : ''}, ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg) : ${ETATS[e.etat] || e.etat}`;
+      : `Emplacement ${e.numero} (${e.zone}${e.modifie ? ', caractéristiques propres' : ''}${e.gabarit ? ', gabarit' : ''}, ${Math.round(e.masse_max).toLocaleString('fr-FR')} kg) : ${ETATS[e.etat] || e.etat}`;
     g.setAttribute('aria-label', libelle);
     g.appendChild(el('title', {}, libelle));
     g.appendChild(el('rect', { class: 'cadre', width: L, height: H, rx: 5 }));
     g.appendChild(el('text', { class: 'numero', x: 8, y: 17 }, String(e.numero)));
     if (e.modifie) g.appendChild(el('text', { class: 'marque-modifie', x: L - 8, y: 17, 'text-anchor': 'end' }, '≠'));
+    if (e.gabarit) {            // gabarit : avant vide (rouge) puis zone basse (orange), côté avant à gauche
+      g.appendChild(el('rect', { class: 'gabarit-vide', x: 0, y: 0, width: 12, height: H, rx: 3 }));
+      g.appendChild(el('rect', { class: 'gabarit-bas', x: 12, y: 0, width: 24, height: H }));
+    }
     if (e.palette) {
       g.appendChild(el('text', { class: 'palette', x: L / 2, y: 52, 'text-anchor': 'middle' }, `P${e.palette}`));
       g.appendChild(el('text', { class: 'masse', x: L / 2, y: 70, 'text-anchor': 'middle' }, `${Math.round(e.masse).toLocaleString('fr-FR')} kg`));

@@ -2,17 +2,20 @@
 
 Unités : centimètres pour les longueurs, kilogrammes pour les masses.
 
-Repère d'une palette : origine au coin de la zone utile, mêmes axes que le notebook CDP_3.
+Repère d'une palette : origine au coin de la zone utile, mêmes axes que le notebook CDP_7.
 
 - axe X : 2,74 m (« L » du notebook) ;
 - axe Y : 2,24 m (« W » du notebook ; 4,48 m pour une BIPAL, 6,72 m pour une TRIPAL) ;
 - axe Z : vers le haut.
 
 Côtés : les deux extrémités de l'axe ``axe_cotes`` sont le côté « gauche » (coordonnée minimale) et le côté « droite »
-(coordonnée maximale). Le notebook vérifie la visibilité des colis dangereux depuis ces côtés « de largeur »,
-c'est-à-dire sur l'axe Y (valeur par défaut). C'est aussi là que se trouve le couloir, quand on en demande un
-(``reduction_couloir``, 14 cm par côté dans le projet, 0 par défaut comme dans le notebook). L'axe X peut être choisi à
-la place avec ``axe_cotes="x"``.
+(coordonnée maximale). Le notebook CDP_7 impose l'accès des colis IATA par ces faces « de largeur », c'est-à-dire sur
+l'axe X (valeur par défaut) : ils touchent l'une des deux pendant la construction. C'est aussi là que se trouve le
+couloir, quand on en demande un (``reduction_couloir``, 14 cm par côté dans le projet, 0 par défaut comme dans le
+notebook). L'axe Y peut être choisi à la place avec ``axe_cotes="y"`` : le problème est alors transposé.
+
+L'axe Y est l'axe avant-arrière de l'avion : le côté y = 0 d'une palette est le côté AVANT. Le gabarit de la palette 8
+(rampe) se mesure depuis cet avant.
 
 Paramètres par défaut : ceux de la cellule 2 du notebook (``regrouper_par_DAT``, ``temps_limite``, ``support_minimal``,
 ``marge_hauteur`` et les palettes : 7 emplacements en soute de 4 536 kg et 2 sur la rampe de 3 000 kg, tous de
@@ -123,7 +126,7 @@ class TypePalette:
     hauteur_max: float   # cm
     masse_max: float     # kg, masse nette maximale de chargement
     positions: int       # nombre d'emplacements occupés dans l'avion
-    axe_cotes: str = "y"  # axe dont les deux extrémités sont les côtés (couloir, accès IATA) : "x" ou "y"
+    axe_cotes: str = "x"  # axe dont les deux extrémités sont les côtés (couloir, accès IATA) : "x" ou "y"
 
     @property
     def surface(self) -> float:
@@ -281,6 +284,13 @@ class Parametres:
     longueur_rampe: float = 224.0        # axe Y
     hauteur_max_rampe: float = 254.0     # cm (forme oblique de la rampe non modélisée)
     masse_max_rampe: float = 3000.0      # kg
+    # Gabarit de la palette 8 (premier emplacement de la rampe), d'après le croquis du projet : les ``gabarit_vide`` premiers
+    # centimètres à partir de l'avant (côté y = 0) sont vides ; sur les ``gabarit_zone_basse`` cm suivants, la hauteur des
+    # colis est limitée à ``gabarit_hauteur`` cm ; au-delà, toute la hauteur de la palette est utilisable.
+    gabarit_actif: bool = True
+    gabarit_vide: float = 32.0           # cm
+    gabarit_zone_basse: float = 90.0     # cm
+    gabarit_hauteur: float = 69.0        # cm
     positions_soute: int = 7
     positions_rampe: int = 2
     emplacements_indisponibles: list = field(default_factory=list)   # numéros (1 à 9) des emplacements non utilisables
@@ -292,7 +302,7 @@ class Parametres:
 
     # ---- Règles propres à l'application (désactivées par défaut : le notebook ne les connaît pas) -----------------
     reduction_couloir: float = 0.0       # cm laissés libres de chaque côté (14 dans le projet) ; 0 = pas de couloir
-    axe_cotes: str = "y"                 # axe des côtés (couloir et accès IATA) : "y" comme le notebook, ou "x"
+    axe_cotes: str = "x"                 # axe des côtés (couloir et accès IATA) : "x" (274 cm) comme le notebook CDP_7, ou "y"
     facteur_masse: float = 0.0           # un colis posé doit avoir masse <= facteur x masse du support ; 0 = pas de règle
     autoriser_bipal: bool = True         # formats pour les colis plus grands qu'une palette (hors notebook)
     autoriser_tripal: bool = True
@@ -314,6 +324,13 @@ class Parametres:
         soute = list(range(1, self.positions_soute + 1))
         rampe = list(range(self.positions_soute + 1, self.positions_soute + self.positions_rampe + 1))
         return soute if zone == "soute" else rampe if zone == "rampe" else soute + rampe
+
+    def gabarit(self, numero: int) -> dict | None:
+        """Gabarit de l'emplacement ``numero`` (cm) : seule la palette 8, premier emplacement de la rampe, en a un."""
+        if not self.gabarit_actif or self.positions_rampe < 1 or numero != self.positions_soute + 1:
+            return None
+        return {"vide": max(0.0, self.gabarit_vide), "zone_basse": max(0.0, self.gabarit_zone_basse),
+                "hauteur": max(0.0, self.gabarit_hauteur)}
 
     def zone_emplacement(self, numero: int) -> str:
         return "soute" if numero <= self.positions_soute else "rampe"
@@ -351,6 +368,10 @@ class Parametres:
     @property
     def places_rampe(self) -> int:
         return len(self.emplacements_libres("rampe"))
+
+    def emplacements_libres_sans_gabarit(self, zone: str | None = None) -> list[int]:
+        """Emplacements libres sans celui du gabarit : le moteur de relais ne sait pas respecter ce gabarit et l'évite."""
+        return [n for n in self.emplacements_libres(zone) if not self.gabarit(n)]
 
     def plafond_relatif(self, masse: float) -> float:
         """Masse maximale (kg) posable sur un colis de ``masse`` kg, selon ``facteur_masse`` (0 : pas de règle)."""

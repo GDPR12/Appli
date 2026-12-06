@@ -1,5 +1,5 @@
 {
- "_description": "Colis de la cellule 2 du notebook (CARGO.xlsx, Feuil1!U2:V55) : numéro = 4 derniers chiffres de « Cargo Nat Ref 2 », DAT = « Cargo Nat Ref 1 », masse (kg), longueur, largeur, hauteur (cm), classe IATA pour cinq colis (9, 3, 3, 3, 2.2), catégories A (armes) et B (pièces de sécurité d'armes). La hauteur de chaque colis reste verticale. Les paramètres sont ceux de la cellule 2 : regroupement par DAT, appui minimal de 80 %, marge de hauteur de 5 cm, 7 emplacements en soute (4 536 kg) et 2 sur la rampe (3 000 kg) de 2,74 x 2,24 x 2,54 m. Le budget de temps (temps_limite, 180 s dans le notebook) reste celui que l'on a réglé.",
+ "_description": "Colis de la cellule 2 du notebook (CARGO.xlsx, Feuil1!U2:V55) : numéro = 4 derniers chiffres de « Cargo Nat Ref 2 », DAT = « Cargo Nat Ref 1 », masse (kg), longueur, largeur, hauteur (cm), classe IATA pour cinq colis (9, 3, 3, 3, 2.2), catégories A (armes) et B (pièces de sécurité d'armes). La hauteur de chaque colis reste verticale. Les paramètres sont ceux de la cellule 2 : regroupement par DAT, appui minimal de 80 %, marge de hauteur de 5 cm, 7 emplacements en soute (4 536 kg) et 2 sur la rampe (3 000 kg) de 2,74 x 2,24 x 2,54 m. Le gabarit de la palette 8 (consigne du projet, absente du notebook) est décoché pour que l'exemple reste celui du notebook. Le budget de temps (temps_limite, 180 s dans le notebook) reste celui que l'on a réglé.",
  "parametres": {
   "regrouper_par_dat": true,
   "support_minimal": 0.8,
@@ -11,7 +11,8 @@
   "emplacements_indisponibles": [],
   "reduction_couloir": 0,
   "facteur_masse": 0,
-  "palettes_identiques": true
+  "palettes_identiques": true,
+  "gabarit_actif": false
  },
  "colis": [
   {

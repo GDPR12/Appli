@@ -88,7 +88,7 @@ def cotes_visibles(p: Placement, autres: list[Placement], axe: str = "y",
     """Côtés depuis lesquels le colis ``p`` reste visible : ``"gauche"`` (coordonnée minimale sur ``axe``) et/ou
     ``"droite"`` (coordonnée maximale).
 
-    Règle du notebook CDP_4 (``cotes_accessibles_iata``, sur l'axe y par défaut) : un autre colis ne masque ``p``
+    Règle du notebook CDP_7 (``cotes_accessibles_iata``, sur l'axe x par défaut) : un autre colis ne masque ``p``
     que si leurs projections se chevauchent à la fois selon l'autre axe horizontal et selon z ; il masque alors le
     côté vers lequel il dépasse de ``p`` sur l'axe des côtés. Un colis côte à côte sur l'autre axe, ou à un autre
     niveau en z, ne masque rien.

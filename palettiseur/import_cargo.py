@@ -10,7 +10,7 @@ Pour chaque ligne :
 - **numéro du colis** : les 4 derniers chiffres du numéro de série (dernière colonne) ; le numéro complet est
   conservé dans le champ « référence » ;
 - **DAT** : la chaîne complète de ``Cargo Nat Ref 1``, sans troncature : les colis d'un même DAT voyagent ensemble
-  (regroupement par DAT du notebook CDP_5) ;
+  (regroupement par DAT du notebook CDP_7) ;
 - **classe** : la classe IATA de ``Class/Div`` ; à défaut, ``ARME`` (catégorie A du notebook, ``WEAPONS``) ou ``SECU``
   (catégorie B, ``WEAPONRY SECURITY PARTS``) reconnus dans la désignation (règles de ``data/import_cargo.json``) ;
 - **emballage** : la matière déduite de ``Type of Packing`` (carton, bois…), conservée à titre d'information : elle ne

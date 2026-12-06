@@ -134,16 +134,16 @@ def test_dimensions_utiles_par_defaut_comme_le_notebook():
 
 
 def test_dimensions_utiles_selon_l_axe_des_cotes():
-    """Un couloir de 14 cm de chaque côté réduit l'axe des côtés : y (notebook) par défaut, ou x."""
+    """Un couloir de 14 cm de chaque côté réduit l'axe des côtés : x (CDP_7, faces de 2,24 m) par défaut, ou y."""
     t = {t.code: t for t in Parametres(reduction_couloir=14).types_palettes()}
-    assert (t["10K"].largeur, t["10K"].longueur, t["10K"].axe_cotes) == (274, 196, "y")
+    assert (t["10K"].largeur, t["10K"].longueur, t["10K"].axe_cotes) == (246, 224, "x")
+    assert t["BIPAL"].longueur == 448 and t["10K"].etendue_cotes == 246
+    t = {t.code: t for t in Parametres(axe_cotes="y", reduction_couloir=14).types_palettes()}
+    assert (t["10K"].largeur, t["10K"].longueur, t["10K"].etendue_cotes) == (274, 196, 196)
     assert (t["BIPAL"].largeur, t["BIPAL"].longueur) == (274, 420)         # le couloir n'est laissé qu'aux deux extrémités
-    assert t["TRIPAL"].longueur == 644 and t["10K"].etendue_cotes == 196
-    t = {t.code: t for t in Parametres(axe_cotes="x", reduction_couloir=14).types_palettes()}
-    assert (t["10K"].largeur, t["10K"].longueur, t["10K"].etendue_cotes) == (246, 224, 246)
-    assert t["BIPAL"].longueur == 448
+    assert t["TRIPAL"].longueur == 644
     r = Parametres(reduction_couloir=14).type_rampe()
-    assert (r.largeur, r.longueur) == (274, 196)                           # la rampe aussi a son couloir
+    assert (r.largeur, r.longueur) == (246, 224)                           # la rampe aussi a son couloir
     # projets enregistrés avec l'ancienne dérogation : pas de couloir
     assert Parametres.depuis_dict({"reduction_couloir": 14, "derogation_couloir": True}).reduction_couloir == 0
 
@@ -181,7 +181,7 @@ def test_palettes_identiques_ou_non():
     assert t9 == p.type_rampe() and t9.masse_max == 3000
     # le couloir s'applique aux dimensions saisies d'un emplacement modifié
     p = Parametres(reduction_couloir=14, palettes_identiques=False, emplacements_modifies={2: {"longueur": 200}})
-    assert (p.type_emplacement(2).largeur, p.type_emplacement(2).longueur) == (274, 172)
+    assert (p.type_emplacement(2).largeur, p.type_emplacement(2).longueur) == (246, 200)
     assert p.plateau_physique(p.type_emplacement(2)) == (274, 200)
     # clés de JSON (texte), valeurs en texte, numéros inconnus ou valeurs invalides : ignorés sans erreur
     p = Parametres.depuis_dict({"palettes_identiques": False, "emplacements_modifies": {"3": {"masse_max": "3 500"}, "99": {"masse_max": 1}, "x": {}}})

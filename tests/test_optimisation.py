@@ -115,9 +115,9 @@ def test_colis_iata_visibles_a_chaque_etape(axe):
     assert erreurs(r) == []
 
 
-@pytest.mark.parametrize("axe,largeur,longueur", [("y", 274, 196), ("x", 246, 224)])
+@pytest.mark.parametrize("axe,largeur,longueur", [("x", 246, 224), ("y", 274, 196)])
 def test_aucun_colis_ne_deborde_dans_le_couloir(axe, largeur, longueur):
-    """Le couloir de 14 cm de chaque côté réduit l'axe des côtés (y : 224 -> 196 cm, x : 274 -> 246 cm)."""
+    """Le couloir de 14 cm de chaque côté réduit l'axe des côtés (x : 274 -> 246 cm, y : 224 -> 196 cm)."""
     r = optimiser(colis_aleatoires(40, 5), Parametres(moteur="heuristique", temps_limite=0.8, axe_cotes=axe, **REGLES_PROJET))
     for pal in r.palettes:
         assert pal.type.largeur == largeur and pal.type.longueur == longueur * pal.type.positions - (
@@ -129,9 +129,9 @@ def test_aucun_colis_ne_deborde_dans_le_couloir(axe, largeur, longueur):
 def test_le_couloir_reduit_la_zone_utile():
     """215 x 215 cm tient sur les 224 cm du plateau (sans couloir) mais pas sur les 196 cm utiles (axe y) : BIPAL."""
     lot = [Colis("large", 215, 215, 50, 100)]
-    r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3))
+    r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="y"))
     assert r.palettes[0].type.code == "10K" and r.palettes[0].type.longueur == 224 and not r.non_places
-    r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, reduction_couloir=14))
+    r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="y", reduction_couloir=14))
     assert not r.non_places and r.palettes[0].type.code == "BIPAL"
     # même chose sur x : 250 x 100 passe sur 274 cm, pas sur 246 cm
     lot = [Colis("large", 250, 100, 50, 100)]
@@ -209,11 +209,22 @@ def test_fragile_rien_dessus():
 
 def test_rampe_apres_soute():
     colis = [Colis(f"b{i}", 190, 190, 100, 2500) for i in range(9)]  # une palette par colis (2,5 t < 3 t brut)
-    r = optimiser(colis, Parametres(moteur="heuristique", temps_limite=0.5, autoriser_bipal=False, autoriser_tripal=False))
+    r = optimiser(colis, Parametres(moteur="heuristique", temps_limite=0.5, autoriser_bipal=False, autoriser_tripal=False,
+                                    gabarit_actif=False))
     zones = [p.zone for p in r.palettes]
     assert zones.count("rampe") == 2 and zones[:7] == ["soute"] * 7
     # les palettes rampe respectent 3 t brut
     assert all(p.masse <= Parametres().masse_max_rampe for p in r.palettes if p.zone == "rampe")
+
+
+def test_le_moteur_de_relais_evite_la_palette_au_gabarit():
+    """Le moteur de relais ne sait pas respecter le gabarit de la palette 8 : il ne s'en sert pas, et le dit."""
+    colis = [Colis(f"b{i}", 190, 190, 100, 2500) for i in range(8)]
+    r = optimiser(colis, Parametres(moteur="heuristique", temps_limite=0.5, autoriser_bipal=False, autoriser_tripal=False))
+    assert not r.non_places and 8 not in [n for p in r.palettes for n in p.emplacements]
+    assert [p.zone for p in r.palettes].count("rampe") == 1 and [p.emplacements for p in r.palettes][-1] == [9]
+    assert any("gabarit" in m["texte"] for m in r.journal)
+    assert erreurs(r) == []
 
 
 def test_liste_vide_et_saisie_invalide():
