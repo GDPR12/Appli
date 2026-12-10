@@ -11,13 +11,20 @@ def colis(**kw):
     return Colis(**base)
 
 
-def test_orientations_toujours_a_plat():
-    """Le colis garde sa hauteur : seules la longueur et la largeur s'échangent (pas de colis couché)."""
-    assert orientations(colis()) == [(80, 60, 50), (60, 80, 50)]
+def test_orientations_non_gerbable_debout():
+    """CDP_8, r = 1 (case « Non gerbable » cochée) : le colis garde sa hauteur, seules la longueur et la largeur
+    s'échangent."""
+    assert orientations(colis(non_gerbable=True)) == [(80, 60, 50), (60, 80, 50)]
+
+
+def test_orientations_gerbable_six_faces():
+    """CDP_8, r = 0 (par défaut) : les six permutations des dimensions, dans l'ordre du notebook."""
+    assert orientations(colis()) == [(80, 60, 50), (60, 80, 50), (80, 50, 60), (50, 80, 60), (60, 50, 80), (50, 60, 80)]
 
 
 def test_orientations_carre_sans_doublon():
-    assert orientations(colis(longueur=50, largeur=50, hauteur=70)) == [(50, 50, 70)]
+    assert orientations(colis(longueur=50, largeur=50, hauteur=70, non_gerbable=True)) == [(50, 50, 70)]
+    assert orientations(colis(longueur=50, largeur=50, hauteur=70)) == [(50, 50, 70), (50, 70, 50), (70, 50, 50)]
 
 
 def test_chevauchement_et_contact():
@@ -53,9 +60,11 @@ def test_taux_support_partiel():
 def test_tient_dans():
     assert tient_dans(colis(longueur=300, largeur=60, hauteur=50), 246, 448, 254)
     assert not tient_dans(colis(longueur=300, largeur=60, hauteur=50), 246, 224, 254)
-    # un colis de 210 cm de haut ne peut pas être couché : il doit tenir debout
-    assert tient_dans(colis(longueur=60, largeur=60, hauteur=210), 246, 224, 254)
-    assert not tient_dans(colis(longueur=60, largeur=60, hauteur=210), 246, 224, 200)
+    # un colis non gerbable de 210 cm de haut ne peut pas être couché : il doit tenir debout
+    assert tient_dans(colis(longueur=60, largeur=60, hauteur=210, non_gerbable=True), 246, 224, 254)
+    assert not tient_dans(colis(longueur=60, largeur=60, hauteur=210, non_gerbable=True), 246, 224, 200)
+    # gerbable (par défaut, CDP_8 r = 0) : il peut être couché et tient alors sous 200 cm
+    assert tient_dans(colis(longueur=60, largeur=60, hauteur=210), 246, 224, 200)
     # 274 cm de large dépassent la largeur utile de 246 cm
     assert not tient_dans(colis(longueur=270, largeur=60, hauteur=50), 246, 224, 254)
 

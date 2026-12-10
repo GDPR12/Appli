@@ -1,4 +1,12 @@
-"""Import d'un manifeste de fret Excel (.xlsx) au format « CARGO ».
+"""Import d'un manifeste de fret Excel (.xlsx) : cargo list modifiée (format « CARGO ») ou cargo list brute.
+
+Une **cargo list brute** (en-tête ``ATR #``, ``Departure``, ``Arrival``, ``Quantity``, ``Outer Packing``,
+``Description of Contents``, ``Weight (Kg)``, ``Length (cm)``, ``Width (cm)``, ``Height (cm)``, ``Cargo Nat Ref 1``,
+``Cargo Nat Ref 2``, ``Sensitive Item``, ``Beneficiary``, ``Credit Code``) est d'abord convertie en cargo list modifiée
+(``convertir_brute``) : ``Outer Packing`` devient ``Type of Packing``, ``Description of Contents`` devient
+``Proper Shipping Name``, ``Cargo Nat Ref 2`` passe en dernière colonne ; les colonnes IATA restent vides (classe
+« Neutre », à compléter à la main) ; ``Sensitive Item``, ``Beneficiary`` et ``Credit Code`` sont ignorées. Elle est
+ensuite lue comme une cargo list modifiée.
 
 Colonnes lues (par leur en-tête, dans l'ordre que l'on veut) : ``Class/Div``, ``Type of Packing``,
 ``Proper Shipping Name``, ``Weight (Kg)``, ``Length (cm)``, ``Width (cm)``, ``Height (cm)``, ``UN/ID No``,
@@ -9,14 +17,17 @@ Pour chaque ligne :
 
 - **numéro du colis** : les 4 derniers chiffres du numéro de série (dernière colonne) ; le numéro complet est
   conservé dans le champ « référence » ;
-- **DAT** : la chaîne complète de ``Cargo Nat Ref 1``, sans troncature : les colis d'un même DAT voyagent ensemble
-  (regroupement par DAT du notebook CDP_7) ;
+- **DAT** : la chaîne complète de ``Cargo Nat Ref 1``, sans troncature (regroupement de
+  préférence par DAT du notebook CDP_8) ;
 - **classe** : la classe IATA de ``Class/Div`` ; à défaut, ``ARME`` (catégorie A du notebook, ``WEAPONS``) ou ``SECU``
   (catégorie B, ``WEAPONRY SECURITY PARTS``) reconnus dans la désignation (règles de ``data/import_cargo.json``) ;
 - **emballage** : la matière déduite de ``Type of Packing`` (carton, bois…), conservée à titre d'information : elle ne
   change pas le placement des colis ;
-- **fragile** : jamais déduit du fichier (à cocher ensuite dans la liste) ;
-- **sens** : la hauteur reste toujours verticale (le manifeste n'indique pas de notion de renversement).
+- **destination** : la colonne ``Arrival`` ; une seule destination par palette (notebook CDP_8) ;
+- **priorité** : « routine » (4) par défaut, ou la colonne ``Priority`` si le fichier en a une ;
+- **non gerbable** : coché pour les colis qui ont une classe IATA (ils restent debout), décoché sinon ;
+- **munition** : cochée pour la classe 1.4S ;
+- **fragile** : jamais déduit du fichier (à cocher ensuite dans la liste).
 """
 
 from __future__ import annotations
@@ -28,15 +39,16 @@ from collections import Counter
 from pathlib import Path
 
 from .emballages import emballages
-from .iata import PAR_CODE
+from .iata import PAR_CODE, classe as classe_de
+from .modeles import priorite_valide
 from .lecteur_xlsx import ErreurXlsx, lire_classeur
 from .ressources import chemin_donnees
 
 # En-têtes reconnus (normalisés : minuscules, sans accents, ponctuation -> espace).
 EN_TETES = {
     "classe": ["class div", "class", "classe", "classe iata", "iata"],
-    "emballage": ["type of packing", "emballage", "packing", "type d emballage"],
-    "designation": ["proper shipping name", "designation", "désignation"],
+    "emballage": ["type of packing", "outer packing", "emballage", "packing", "type d emballage"],
+    "designation": ["proper shipping name", "description of contents", "designation", "désignation"],
     "masse": ["weight kg", "poids kg", "masse kg", "weight", "poids", "masse"],
     "longueur": ["length cm", "longueur cm", "length", "longueur"],
     "largeur": ["width cm", "largeur cm", "width", "largeur"],
@@ -45,6 +57,8 @@ EN_TETES = {
     "sous_risque": ["sub haz", "risque subsidiaire"],
     "quantite": ["quantity", "quantite"],
     "dat": ["cargo nat ref 1", "dat", "n dat", "numero dat"],
+    "destination": ["arrival", "destination", "arrivee"],
+    "priorite": ["priority", "priorite"],
 }
 OBLIGATOIRES = ("masse", "longueur", "largeur", "hauteur", "designation")
 CHIFFRES_SERIE = 4
@@ -126,12 +140,65 @@ def _trouver_en_tetes(lignes: list[list]) -> tuple[int, dict[str, int]] | None:
     return None
 
 
-def lire_manifeste(contenu: bytes) -> dict:
+# En-tête d'une cargo list modifiée (celle du notebook, ``CARGO.xlsx``) et colonnes de la brute qui y correspondent.
+EN_TETE_MODIFIEE = ["ATR #", "Departure", "Arrival", "UN/ID No", "Description", "Class/Div", "Sub Haz", "Packing Grp",
+                    "Quantity", "Type of Packing", "Proper Shipping Name", "Packing Instr.", "NetQty p.p kg/L",
+                    "NEQ p.p. (Kg)", "FBI", "CAO", "Weight (Kg)", "Length (cm)", "Width (cm)", "Height (cm)",
+                    "Cargo Nat Ref 1", "Cargo Nat Ref 2"]
+DEPUIS_BRUTE = {"ATR #": "atr", "Departure": "departure", "Arrival": "arrival", "Quantity": "quantity",
+                "Type of Packing": "outer packing", "Proper Shipping Name": "description of contents",
+                "Weight (Kg)": "weight kg", "Length (cm)": "length cm", "Width (cm)": "width cm",
+                "Height (cm)": "height cm", "Cargo Nat Ref 1": "cargo nat ref 1", "Cargo Nat Ref 2": "cargo nat ref 2"}
+OBLIGATOIRES_BRUTE = ("description of contents", "weight kg", "length cm", "width cm", "height cm")
+
+
+def est_brute(lignes: list[list]) -> bool:
+    """Vrai si une des 15 premières lignes est l'en-tête d'une cargo list brute (sans colonne ``Class/Div``)."""
+    for ligne in lignes[:15]:
+        normalises = {_normaliser(c) for c in ligne}
+        if all(c in normalises for c in OBLIGATOIRES_BRUTE):
+            return "class div" not in normalises
+    return False
+
+
+def convertir_brute(lignes: list[list]) -> list[list]:
+    """Cargo list brute -> cargo list modifiée (mêmes lignes, en-tête et colonnes de ``CARGO.xlsx``). Les colonnes
+    IATA restent vides ; ``Sensitive Item``, ``Beneficiary`` et ``Credit Code`` sont abandonnées."""
+    for numero, ligne in enumerate(lignes[:15]):
+        normalises = [_normaliser(c) for c in ligne]
+        if all(c in normalises for c in OBLIGATOIRES_BRUTE):
+            break
+    else:
+        raise ErreurXlsx("en-tête de cargo list brute introuvable : colonnes attendues Description of Contents, "
+                         "Weight (Kg), Length (cm), Width (cm), Height (cm)")
+    position = {nom: normalises.index(_normaliser(source)) for nom, source in DEPUIS_BRUTE.items()
+                if _normaliser(source) in normalises}
+    sortie = [list(EN_TETE_MODIFIEE)]
+    for ligne in lignes[numero + 1:]:
+        ligne = list(ligne)
+        sortie.append([ligne[position[nom]] if nom in position and position[nom] < len(ligne) else None
+                       for nom in EN_TETE_MODIFIEE])
+    return sortie
+
+
+def lire_manifeste(contenu: bytes, format: str = "auto") -> dict:
     """Lit un manifeste .xlsx. Retourne ``{"colis": [...], "avertissements": [...], "resume": {...}}``.
 
-    Lève ``ErreurXlsx`` si le fichier n'est pas un classeur lisible ou s'il manque des colonnes obligatoires.
+    ``format`` : ``"modifiee"`` (cargo list modifiée, format ``CARGO.xlsx``), ``"brute"`` (cargo list brute, convertie
+    d'abord en modifiée) ou ``"auto"`` (reconnu d'après l'en-tête). Lève ``ErreurXlsx`` si le fichier n'est pas un
+    classeur lisible ou s'il manque des colonnes obligatoires.
     """
     classeur = lire_classeur(contenu)
+    brute = False
+    if format in ("brute", "auto"):
+        feuille_brute = next((nom for nom, lignes in classeur.items() if est_brute(lignes)), None)
+        if feuille_brute is not None:
+            classeur = {feuille_brute: convertir_brute(classeur[feuille_brute])}
+            brute = True
+        elif format == "brute":
+            raise ErreurXlsx("ce fichier n'est pas une cargo list brute (colonnes attendues : Description of Contents, "
+                             "Weight (Kg), Length (cm), Width (cm), Height (cm), sans Class/Div) : choisissez "
+                             "« cargo list modifiée »")
     trouve = None
     for nom, lignes in classeur.items():
         resultat = _trouver_en_tetes(lignes)
@@ -146,7 +213,9 @@ def lire_manifeste(contenu: bytes) -> dict:
                          + ". Colonnes attendues : Proper Shipping Name, Weight (Kg), Length (cm), Width (cm), Height (cm)")
     nom_feuille, lignes, ligne_en_tete, col = trouve
     en_tete = lignes[ligne_en_tete]
-    col_serie = max((i for i, c in enumerate(en_tete) if _texte(c)), default=len(en_tete) - 1)
+    normalises = [_normaliser(c) for c in en_tete]
+    col_serie = normalises.index("cargo nat ref 2") if "cargo nat ref 2" in normalises else \
+        max((i for i, c in enumerate(en_tete) if _texte(c)), default=len(en_tete) - 1)
     nom_col_serie = _texte(en_tete[col_serie])
 
     regles_import, emb = regles(), emballages()
@@ -217,23 +286,29 @@ def lire_manifeste(contenu: bytes) -> dict:
         if emballage_brut:
             morceaux.append(emballage_brut)
         dat = _texte(ligne[col["dat"]]) if "dat" in col else ""
+        destination = _texte(ligne[col["destination"]]) if "destination" in col else ""
+        priorite = priorite_valide(ligne[col["priorite"]]) if "priorite" in col else 4
         colis.append({
             "numero": numero, "longueur": dims[0], "largeur": dims[1], "hauteur": dims[2], "masse": masse,
             "classe": classe, "fragile": False, "emballage": emballage, "reference": serie, "dat": dat,
-            "commentaire": " · ".join(morceaux), "quantite": quantite,
+            "commentaire": " · ".join(morceaux), "quantite": quantite, "priorite": priorite,
+            "destination": destination, "non_gerbable": classe_de(classe).iata, "munition": classe == "1.4S",
         })
 
     resume = {
+        "format": "brute" if brute else "modifiee",
         "feuille": nom_feuille, "colonne_serie": nom_col_serie, "colis": len(colis),
         "armes": sum(1 for c in colis if c["classe"] == "ARME"),
         "pieces_securite": sum(1 for c in colis if c["classe"] == "SECU"),
         "dangereux": sum(1 for c in colis if c["classe"] and c["classe"] not in ("ARME", "SECU")),
         "emballages": {code: n for code, n in sorted(Counter(c["emballage"] for c in colis if c["emballage"]).items())},
         "dat": len({c["dat"] for c in colis if c["dat"]}),
+        "destinations": sorted({c["destination"] for c in colis}),
+        "munitions": sum(1 for c in colis if c["munition"]),
         "lignes_ignorees": sum(1 for a in avertissements if "ignorée" in a),
     }
     return {"colis": colis, "avertissements": avertissements, "resume": resume}
 
 
-def lire_fichier(chemin: str | Path) -> dict:
-    return lire_manifeste(Path(chemin).read_bytes())
+def lire_fichier(chemin: str | Path, format: str = "auto") -> dict:
+    return lire_manifeste(Path(chemin).read_bytes(), format)

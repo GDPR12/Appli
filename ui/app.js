@@ -11,7 +11,10 @@ const etat = {
   classes: {},           // code -> {libelle, couleur, iata}
   colis: [],             // liste saisie
   parametres: {},
-  resultat: null,        // dernier plan calculé
+  resultat: null,        // plan calculé de l'avion affiché (etat.avions[etat.avionCourant])
+  avions: [],            // plans calculés de chaque avion (« Avion 1 », « Avion 2 »…)
+  avionCourant: 0,
+  indexColis: {},        // numéro de colis -> {avion, palette} dans la solution finale
   paletteCourante: 'ensemble',
   etape: 'finale',       // étape du pipeline affichée : 'heuristique', 'apres_vnd' ou 'finale'
   mode: 'categories',
@@ -25,6 +28,9 @@ const PARAMETRES_OBSOLETES = ['derogation_couloir', 'duree_recherche', 'emballag
   'iata_au_bord', 'tare_palette', 'capacite_avion', 'graine', 'moteur'];
 
 let vue = null;
+const PRIORITES = { 1: 'AOG', 2: 'Immédiat', 3: 'Urgent', 4: 'Routine' };
+const PRIORITES_COURTES = { 1: 'AOG', 2: 'Imm.', 3: 'Urg.', 4: 'Rout.' };
+const BOOLEENS = ['fragile', 'non_gerbable', 'munition'];
 
 // ---------------------------------------------------------------- utilitaires
 function notifier(message, erreur = false, html = false) {
@@ -86,7 +92,16 @@ function libelleEmballageCourt(code) {
 }
 function libelleClasse(code) {
   const cl = etat.classes[code];
-  return cl ? cl.libelle : (code || 'Aucun (colis ordinaire)');
+  return cl ? cl.libelle : (code || 'Neutre (colis ordinaire)');
+}
+function libellePriorite(p) { return PRIORITES[p] || PRIORITES[4]; }
+/** Caractéristiques de manutention d'un colis, en clair. */
+function manutention(c) {
+  return [c.fragile ? 'fragile' : '', c.non_gerbable ? 'non gerbable' : '', c.munition ? 'munition' : ''].filter(Boolean);
+}
+/** Nom de l'avion affiché, ou chaîne vide s'il n'y en a qu'un. */
+function prefixeAvion(k = etat.avionCourant) {
+  return etat.avions.length > 1 ? `${etat.avions[k]?.nom || `Avion ${k + 1}`} · ` : '';
 }
 
 // ---------------------------------------------------------------- formulaire colis
@@ -106,8 +121,10 @@ function reinitialiserFormulaire() {
   $('#f-quantite').value = 1;
   $('#f-dat').value = '';
   $('#f-emballage').value = '';
+  $('#f-priorite').value = '4';
   $('#erreur-formulaire').hidden = true;
   majAideClasse();
+  majBoutonsDirects();
 }
 function lireFormulaire() {
   const c = {
@@ -123,6 +140,10 @@ function lireFormulaire() {
     dat: $('#f-dat').value.trim(),
     reference: etat.edition !== null ? (etat.colis[etat.edition].reference || '') : '',
     quantite: Math.max(1, parseInt($('#f-quantite').value || '1', 10)),
+    priorite: parseInt($('#f-priorite').value, 10) || 4,
+    destination: $('#f-destination').value.trim(),
+    non_gerbable: $('#f-non-gerbable').checked,
+    munition: $('#f-munition').checked,
   };
   const erreurs = [];
   if (!c.numero) erreurs.push('le numéro est obligatoire');
@@ -145,6 +166,17 @@ function remplirFormulaire(c) {
   $('#f-commentaire').value = c.commentaire || '';
   $('#f-dat').value = c.dat || '';
   $('#f-quantite').value = c.quantite || 1;
+  $('#f-priorite').value = String(c.priorite || 4);
+  $('#f-destination').value = c.destination || '';
+  $('#f-non-gerbable').checked = !!c.non_gerbable;
+  $('#f-munition').checked = !!c.munition;
+  majAideClasse();
+}
+/** Choix d'une classe dans le formulaire : un colis IATA est non gerbable et un 1.4S est une munition (modifiable). */
+function surChangementClasse() {
+  const code = $('#f-classe').value;
+  if (etat.classes[code]?.iata) $('#f-non-gerbable').checked = true;
+  if (code === '1.4S') $('#f-munition').checked = true;
   majAideClasse();
 }
 function majAideClasse() {
@@ -169,16 +201,34 @@ function surSoumission(e) {
   reinitialiserFormulaire();
   $('#f-longueur').focus();
 }
+/** « Placer sans recalcul » du formulaire : le colis rejoint la liste et le chargement déjà calculé. */
+async function surAjoutDirect() {
+  const { colis, erreurs } = lireFormulaire();
+  const zoneErreur = $('#erreur-formulaire');
+  if (erreurs.length) { zoneErreur.textContent = 'Corrigez : ' + erreurs.join(' ; ') + '.'; zoneErreur.hidden = false; return; }
+  if (await placerSansRecalcul([colis])) { reinitialiserFormulaire(); $('#f-longueur').focus(); }
+}
+function majBoutonsDirects() {
+  const possible = etat.avions.length > 0 && etat.edition === null;
+  $('#btn-ajouter-direct').hidden = !possible;
+}
 
 // ---------------------------------------------------------------- liste des colis
 function palettesDuColis(c) {
   if (!etat.resultat) return [];
-  const index = etat.resultat._indexColis;
   const nums = c.quantite > 1 ? Array.from({ length: c.quantite }, (_, k) => `${c.numero}-${k + 1}`) : [c.numero];
-  return nums.map((n) => index[n] ?? '—');
+  const plusieurs = etat.avions.length > 1;
+  return nums.map((n) => {
+    const i = etat.indexColis[n];
+    return i ? (plusieurs ? `A${i.avion + 1}·P${i.palette}` : `P${i.palette}`) : '—';
+  });
+}
+function optionsPriorite(courante, courtes = false) {
+  const libelles = courtes ? PRIORITES_COURTES : PRIORITES;
+  return Object.keys(PRIORITES).map((k) => `<option value="${k}"${Number(k) === Number(courante || 4) ? ' selected' : ''} title="${PRIORITES[k]}">${libelles[k]}</option>`).join('');
 }
 function optionsClasse(courante) {
-  return etat.config.classes.map((cl) => `<option value="${echapper(cl.code)}"${cl.code === (courante || '') ? ' selected' : ''}>${echapper(cl.code || '—')}</option>`).join('');
+  return etat.config.classes.map((cl) => `<option value="${echapper(cl.code)}"${cl.code === (courante || '') ? ' selected' : ''}>${echapper(cl.code || 'Neutre')}</option>`).join('');
 }
 function couleurClasse(code) {
   return etat.classes[code]?.couleur || etat.classes['']?.couleur || '#b8c2cc';
@@ -208,7 +258,7 @@ function afficherListe() {
     tr.className = 'ligne-colis' + (etat.selection && etat.selection.base === c.numero ? ' selectionnee' : '');
     tr.dataset.index = i;
     const pals = palettesDuColis(c);
-    const palTxt = pals.length ? [...new Set(pals)].map((p) => (p === '—' ? '<span class="danger">non placé</span>' : `P${p}`)).join(', ') : '';
+    const palTxt = pals.length ? [...new Set(pals)].map((p) => (p === '—' ? '<span class="danger">non placé</span>' : p)).join(', ') : '';
     const info = [c.commentaire, c.emballage ? `emballage : ${libelleEmballage(c.emballage)}` : '', c.reference ? `n° de série ${c.reference}` : ''].filter(Boolean).join(' · ');
     const nb = (champ, valeur, pas, min, titre) => `<td class="c-nb"><input class="edit" type="number" data-champ="${champ}" value="${valeur}" step="${pas}" min="${min}" aria-label="${titre}" title="${titre}"></td>`;
     tr.innerHTML = `
@@ -216,13 +266,22 @@ function afficherListe() {
       <td class="c-qte"><input class="edit" type="number" data-champ="quantite" value="${q}" step="1" min="1" aria-label="Quantité" title="Quantité"></td>
       ${nb('longueur', c.longueur, 0.5, 0.1, 'Longueur (cm)')}${nb('largeur', c.largeur, 0.5, 0.1, 'Largeur (cm)')}${nb('hauteur', c.hauteur, 0.5, 0.1, 'Hauteur (cm)')}${nb('masse', c.masse, 0.1, 0.1, 'Masse (kg)')}
       <td class="c-classe"><select class="edit" data-champ="classe" aria-label="Classe" title="${echapper(libelleClasse(c.classe))}">${optionsClasse(c.classe)}</select></td>
-      <td class="c-fragile"><input type="checkbox" data-champ="fragile" aria-label="Fragile" title="Fragile : rien dessus"${c.fragile ? ' checked' : ''}></td>
+      <td class="c-case"><input type="checkbox" data-champ="fragile" aria-label="Fragile" title="Fragile : rien dessus"${c.fragile ? ' checked' : ''}></td>
+      <td class="c-case"><input type="checkbox" data-champ="non_gerbable" aria-label="Non gerbable" title="Non gerbable : le colis reste debout"${c.non_gerbable ? ' checked' : ''}></td>
+      <td class="c-case"><input type="checkbox" data-champ="munition" aria-label="Munition" title="Munition : chargée en dernier, au sol sur un bord"${c.munition ? ' checked' : ''}></td>
+      <td class="c-prio"><select class="edit" data-champ="priorite" aria-label="Priorité" title="${libellePriorite(c.priorite)}">${optionsPriorite(c.priorite, true)}</select></td>
+      <td class="c-dest"><input class="edit" type="text" data-champ="destination" value="${echapper(c.destination || '')}" placeholder="—" aria-label="Destination" title="Destination"></td>
       <td class="c-dat"><input class="edit" type="text" data-champ="dat" value="${echapper(c.dat || '')}" placeholder="—" aria-label="DAT" title="DAT"></td>
       <td class="c-palette">${palTxt}</td>
       <td class="actions-ligne"><button class="lien" data-action="editer" title="Modifier tous les champs (commentaire, emballage…)">✎</button><button class="lien danger" data-action="supprimer" title="Supprimer">🗑</button></td>`;
     corps.appendChild(tr);
   });
   majTotaux();
+}
+function valeurDefaut(champ) {
+  if (champ === 'quantite') return 1;
+  if (champ === 'priorite') return 4;
+  return BOOLEENS.includes(champ) ? false : '';
 }
 function erreurListe(message) {
   const z = $('#erreur-liste');
@@ -232,13 +291,14 @@ function erreurListe(message) {
   if (message) erreurListe._t = setTimeout(() => { z.hidden = true; }, 6000);
 }
 /** Vérifie la valeur saisie dans une case de la liste ; retourne la valeur à enregistrer ou lève une erreur lisible. */
-function valeurChamp(champ, el, i) {
+function valeurChamp(champ, el, i, liste = etat.colis) {
   const brut = el.type === 'checkbox' ? el.checked : el.value.trim();
-  if (champ === 'fragile') return !!brut;
-  if (champ === 'classe' || champ === 'dat') return String(brut);
+  if (BOOLEENS.includes(champ)) return !!brut;
+  if (['classe', 'dat', 'destination', 'emballage', 'commentaire'].includes(champ)) return String(brut);
+  if (champ === 'priorite') return parseInt(brut, 10) || 4;
   if (champ === 'numero') {
     if (!brut) throw new Error('le numéro est obligatoire');
-    if (etat.colis.some((x, k) => k !== i && x.numero === brut)) throw new Error(`le numéro « ${brut} » existe déjà`);
+    if (liste.some((x, k) => k !== i && x.numero === brut)) throw new Error(`le numéro « ${brut} » existe déjà`);
     return brut;
   }
   const v = parseFloat(String(brut).replace(',', '.'));
@@ -259,7 +319,7 @@ function surModifListe(e) {
   const c = etat.colis[i];
   try {
     const valeur = valeurChamp(champ, el, i);
-    if (valeur === (c[champ] ?? (champ === 'quantite' ? 1 : champ === 'fragile' ? false : ''))) { erreurListe(''); return; }
+    if (valeur === (c[champ] ?? valeurDefaut(champ))) { erreurListe(''); return; }
     const ancienNumero = c.numero;
     c[champ] = valeur;
     erreurListe('');
@@ -268,6 +328,7 @@ function surModifListe(e) {
       puce.style.background = couleurClasse(valeur); puce.title = libelleClasse(valeur);
       el.title = libelleClasse(valeur);
     }
+    if (champ === 'priorite') el.title = libellePriorite(valeur);
     if (champ === 'numero' && etat.selection && etat.selection.base === ancienNumero) etat.selection = null;
     if (etat.edition === i) remplirFormulaire(c);
     sauvegarderLocal(); majTotaux(); marquerPerime();
@@ -292,7 +353,7 @@ function surToucheListe(e) {
   } else if (e.key === 'Escape') {
     e.stopPropagation();
     const c = etat.colis[parseInt(tr.dataset.index, 10)];
-    el.value = c[el.dataset.champ] ?? (el.dataset.champ === 'quantite' ? 1 : '');
+    el.value = c[el.dataset.champ] ?? valeurDefaut(el.dataset.champ);
     el.blur();
   }
 }
@@ -309,6 +370,7 @@ function surClicListe(e) {
   }
   if (action === 'editer') {
     etat.edition = i;
+    majBoutonsDirects();
     remplirFormulaire(etat.colis[i]);
     $('#titre-formulaire').textContent = `Modifier le colis ${etat.colis[i].numero}`;
     $('#btn-ajouter').textContent = '✔ Enregistrer les modifications';
@@ -440,11 +502,14 @@ function duree(s) {
   s = Math.max(0, Math.round(s));
   return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`;
 }
+let decalageAvions = 0;   // numéro du premier avion du calcul en cours, moins un (avions supplémentaires)
 function afficherAvancement(e) {
   const barre = $('#chargement-barre');
   const phase = $('#chargement-phase');
   const temps = $('#chargement-temps');
-  phase.innerHTML = `<strong>${echapper(e.libelle)}</strong>`;
+  const total = (e.avions || 1) + decalageAvions;
+  const avion = total > 1 ? `Avion ${(e.avion || 1) + decalageAvions} sur ${total} · ` : '';
+  phase.innerHTML = `<strong>${echapper(avion + e.libelle)}</strong>`;
   if (e.phase === 'vnd' && e.budget_phase) {
     const part = Math.min(1, e.ecoule_phase / e.budget_phase);
     barre.className = ''; barre.style.width = `${Math.round(part * 100)}%`;
@@ -469,41 +534,207 @@ async function attendreCalcul(id) {
     afficherAvancement(e);
   }
 }
+/** Calcul sommaire du nombre d'avions (10 s au plus), avec le compteur de temps affiché sur la vue 3D. */
+async function estimerAvions(colis) {
+  const debut = Date.now();
+  const tic = () => afficherAvancement({ libelle: 'Estimation sommaire du nombre d\'avions (10 s au plus)', phase: 'estimation',
+    ecoule: (Date.now() - debut) / 1000, budget: etat.parametres.temps_limite });
+  tic();
+  const minuteur = setInterval(tic, 500);
+  try { return await api('/api/estimer_avions', { colis, parametres: etat.parametres }); } finally { clearInterval(minuteur); }
+}
+/** Lance le calcul sur les avions donnés et attend son résultat ({avions, excedent, journal}). */
+async function calculerAvions(colis, avions) {
+  afficherAvancement({ libelle: 'Préparation des colis', phase: 'preparation', ecoule: 0, ecoule_phase: 0, budget: etat.parametres.temps_limite, avions: avions.length });
+  const dem = await api('/api/optimiser_demarrer', { colis, parametres: etat.parametres, avions });
+  return attendreCalcul(dem.id);
+}
+function indexerColis() {
+  etat.indexColis = {};
+  etat.avions.forEach((a, k) => {
+    for (const pal of a.palettes) for (const p of pal.placements) etat.indexColis[p.colis.numero] = { avion: k, palette: pal.numero };
+  });
+}
+/** Installe les plans calculés et rafraîchit tout l'affichage. */
+function installerAvions(avions, avionCourant = 0) {
+  etat.avions = avions;
+  etat.avionCourant = Math.max(0, Math.min(avionCourant, avions.length - 1));
+  etat.resultat = avions[etat.avionCourant] || null;
+  indexerColis();
+  etat.selection = null;
+  etat.etape = 'finale';
+  etat.paletteCourante = etat.resultat && etat.resultat.palettes.length === 1 ? 1 : 'ensemble';
+  afficherTout();
+}
+function afficherTout() {
+  afficherAvions(); afficherEtapes(); afficherJournal(); afficherOnglets(); afficherVue(); afficherBilan();
+  afficherQualite(); afficherMessages(); afficherListe(); afficherInfoColis(null); majBoutonsDirects();
+}
+function changerAvion(k) {
+  if (k === etat.avionCourant || !etat.avions[k]) return;
+  etat.avionCourant = k;
+  etat.resultat = etat.avions[k];
+  etat.selection = null;
+  etat.etape = 'finale';
+  etat.paletteCourante = etat.resultat.palettes.length === 1 ? 1 : 'ensemble';
+  afficherTout();
+}
+function resumeCalcul() {
+  const pal = etat.avions.reduce((s, a) => s + a.palettes.length, 0);
+  const places = etat.avions.reduce((s, a) => s + a.bilan.colis_places, 0);
+  const non = etat.avions.reduce((s, a) => s + a.non_places.length, 0);
+  const err = etat.avions.reduce((s, a) => s + a.verification.filter((m) => m.niveau === 'erreur').length, 0);
+  const duree_ = etat.avions.reduce((s, a) => s + (a.duree || 0), 0);
+  return { texte: `${etat.avions.length > 1 ? `${etat.avions.length} avions, ` : ''}${pal} palette(s), ${places} colis placés`
+    + (non ? `, ${non} non placé(s)` : '') + ` · calcul en ${duree(duree_)}` + (err ? ` · ${err} erreur(s) à corriger` : ''), err };
+}
 async function optimiser() {
   if (!etat.colis.length) { notifier('Ajoutez d\'abord des colis.', true); return; }
-  $('#chargement').hidden = false;
   $('#btn-optimiser').disabled = true;
-  afficherAvancement({ libelle: 'Préparation des colis', phase: 'preparation', ecoule: 0, ecoule_phase: 0, budget: etat.parametres.temps_limite });
+  $('#chargement').hidden = false;
   try {
-    const dem = await api('/api/optimiser_demarrer', { colis: etat.colis, parametres: etat.parametres });
-    const res = await attendreCalcul(dem.id);
-    res._indexColis = {};
-    for (const pal of res.palettes) for (const p of pal.placements) res._indexColis[p.colis.numero] = pal.numero;
-    etat.resultat = res;
+    decalageAvions = 0;
+    const estimation = await estimerAvions(etat.colis);
+    $('#chargement').hidden = true;
+    const avions = await demanderAvions({ estimation, nombre: estimation.avions });
+    if (!avions) return;
+    $('#chargement').hidden = false;
+    const res = await calculerAvions(etat.colis, avions);
     etat.perime = false;
     $('#bilan-perime').hidden = true;
-    etat.selection = null;
-    etat.etape = 'finale';
-    etat.paletteCourante = res.palettes.length === 1 ? 1 : 'ensemble';
-    afficherEtapes();
-    afficherJournal();
-    afficherOnglets();
-    afficherVue();
-    afficherBilan();
-    afficherQualite();
-    afficherMessages();
-    afficherListe();
-    afficherInfoColis(null);
-    const nbErr = res.verification.filter((m) => m.niveau === 'erreur').length;
-    notifier(`${res.palettes.length} palette(s), ${res.bilan.positions_utilisees} emplacement(s), ${res.bilan.colis_places} colis placés`
-      + (res.non_places.length ? `, ${res.non_places.length} non placé(s)` : '') + ` — calcul en ${duree(res.duree)}`
-      + (nbErr ? ` — ${nbErr} erreur(s) à corriger` : ''), nbErr > 0);
+    installerAvions(res.avions.map((a, k) => ({ ...a, nom: a.nom || `Avion ${k + 1}` })));
+    const r = resumeCalcul();
+    notifier(r.texte, r.err > 0);
+    if (res.excedent && res.excedent.length) {
+      $('#chargement').hidden = true;
+      await proposerAvionsSupplementaires(res.excedent);
+    }
   } catch (e) {
     notifier('Échec du calcul : ' + e.message, true);
   } finally {
     $('#chargement').hidden = true;
     $('#btn-optimiser').disabled = false;
+    decalageAvions = 0;
   }
+}
+/** Colis restés sans place après le dernier avion : on propose d'autres avions (caractéristiques par défaut, modifiables). */
+async function proposerAvionsSupplementaires(excedent) {
+  let reste = excedent;
+  while (reste.length) {
+    $('#chargement').hidden = false;
+    const estimation = await estimerAvions(reste);
+    $('#chargement').hidden = true;
+    const n = etat.avions.length;
+    const avions = await demanderAvions({ estimation, nombre: estimation.avions, excedent: reste.length, premier: n + 1 });
+    if (!avions) {
+      notifier(`${reste.length} colis restent à terre (non placés, dans l'${etat.avions[n - 1].nom}) : aucun avion de plus.`, true);
+      return;
+    }
+    $('#chargement').hidden = false;
+    decalageAvions = n;
+    const res = await calculerAvions(reste, avions);
+    // Les colis repris ne sont plus « non placés » dans l'avion précédent.
+    const repris = new Set(reste.map((c) => c.numero));
+    const precedent = etat.avions[n - 1];
+    precedent.non_places = precedent.non_places.filter((x) => !repris.has(x.colis.numero));
+    precedent.verification = precedent.verification.filter((m) => !(m.code === 'non_place' && m.colis && repris.has(m.colis[0])));
+    precedent.bilan = { ...precedent.bilan, colis_non_places: precedent.non_places.length };
+    const nouveaux = res.avions.map((a, k) => ({ ...a, nom: `Avion ${n + k + 1}` }));
+    installerAvions(etat.avions.concat(nouveaux), n);
+    const r = resumeCalcul();
+    notifier(r.texte, r.err > 0);
+    reste = res.excedent || [];
+  }
+}
+
+// ---------------------------------------------------------------- avions : estimation et caractéristiques
+let brouillonAvions = [];      // réglages de chaque avion en cours de saisie
+let reglagesDefaut = null;     // réglages par défaut (paramètres courants), renvoyés par l'estimation
+let finDialogueAvions = null;  // fonction qui rend la réponse de la boîte de dialogue
+const copie = (o) => JSON.parse(JSON.stringify(o));
+/** Ouvre la boîte de dialogue des avions ; rend la liste des réglages, ou null si l'utilisateur annule. */
+function demanderAvions({ estimation, nombre = 1, excedent = 0, premier = 1 }) {
+  reglagesDefaut = estimation.reglages;
+  brouillonAvions = Array.from({ length: Math.max(1, nombre) }, () => copie(reglagesDefaut));
+  const dlg = $('#dlg-avions');
+  dlg.dataset.premier = premier;
+  $('#titre-avions').textContent = excedent ? 'Avion supplémentaire' : 'Avions';
+  const dest = estimation.destinations.filter(Boolean);
+  $('#estimation-avions').innerHTML = (excedent
+    ? `<strong>${excedent} colis</strong> n'ont pas trouvé de place dans les ${premier - 1} avion(s) calculé(s). Un avion de plus est créé avec les caractéristiques de base : modifiez-les si besoin.<br>`
+    : '')
+    + `<strong>Nombre d'avions estimé : ${estimation.avions}.</strong> ${echapper(estimation.texte)}`
+    + (dest.length ? `<br><span class="aide">Destinations : ${dest.map(echapper).join(', ')}.</span>` : '');
+  $('#nb-avions').value = brouillonAvions.length;
+  $('#btn-avions-ok').textContent = excedent ? '▶ Calculer cet avion' : '▶ Lancer le calcul';
+  $('#btn-avions-annuler').textContent = excedent ? 'Laisser ces colis à terre' : 'Annuler';
+  afficherCartesAvions();
+  dlg.showModal();
+  return new Promise((resolve) => { finDialogueAvions = resolve; });
+}
+function fermerDialogueAvions(reponse) {
+  const fin = finDialogueAvions;
+  finDialogueAvions = null;
+  $('#dlg-avions').close();
+  if (fin) fin(reponse);
+}
+function afficherCartesAvions() {
+  const premier = parseInt($('#dlg-avions').dataset.premier || '1', 10);
+  const zone = $('#liste-avions');
+  const champ = (k, cle, lib, titre = '') => `<label${titre ? ` title="${echapper(titre)}"` : ''}>${lib}<input type="number" step="any" min="0" data-avion="${k}" data-reglage="${cle}" value="${brouillonAvions[k][cle] ?? ''}"></label>`;
+  zone.innerHTML = brouillonAvions.map((r, k) => `<section class="carte-avion">
+      <h3>Avion ${premier + k}</h3>
+      <div class="plan-conteneur" data-plan-avion="${k}"></div>
+      <p class="aide" data-aide-avion="${k}"></p>
+      <div class="grille-reglages">
+        ${champ(k, 'passagers', 'Passagers')}
+        ${champ(k, 'masse_max_soute', 'Charge max soute (kg)')}
+        ${champ(k, 'masse_max_rampe', 'Charge max rampe (kg)')}
+        ${champ(k, 'hauteur_max', 'Hauteur max soute (cm)')}
+        ${champ(k, 'hauteur_max_rampe', 'Hauteur max rampe (cm)')}
+      </div>
+      <div class="grille-reglages gabarit">
+        <label class="case" title="Gabarit de la palette 8 (rampe) : avant vide, puis hauteur limitée"><input type="checkbox" data-avion="${k}" data-reglage="gabarit_actif"${r.gabarit_actif ? ' checked' : ''}> Gabarit de la palette 8</label>
+        ${champ(k, 'gabarit_vide', 'Vide à l\'avant (cm)')}
+        ${champ(k, 'gabarit_zone_basse', 'Zone basse (cm)')}
+        ${champ(k, 'gabarit_hauteur', 'Hauteur max (cm)')}
+      </div>
+    </section>`).join('');
+  brouillonAvions.forEach((_, k) => majPlanAvion(k));
+}
+function majPlanAvion(k) {
+  const p = { ...etat.parametres, ...brouillonAvions[k] };
+  const emps = emplacementsPlan(p, etat.config.versions_avion);
+  dessinerPlanSoute($(`[data-plan-avion="${k}"]`), emps, {
+    titre: `Emplacements de l'avion ${k + 1}`,
+    surClic: (e) => {
+      if (e.etat === 'passagers') { notifier('Cet emplacement est pris par les sièges : réduisez le nombre de passagers pour le libérer.'); return; }
+      const indispo = new Set((brouillonAvions[k].emplacements_indisponibles || []).map(Number));
+      if (indispo.has(e.numero)) indispo.delete(e.numero); else indispo.add(e.numero);
+      brouillonAvions[k].emplacements_indisponibles = [...indispo].sort((a, b) => a - b);
+      majPlanAvion(k);
+    },
+  });
+  const libres = emps.filter((e) => e.etat === 'libre').length;
+  $(`[data-aide-avion="${k}"]`).textContent = `${libres} emplacement(s) libre(s). Cliquez sur un emplacement pour le déclarer indisponible (ou le libérer).`;
+}
+function surReglageAvion(e) {
+  const el = e.target.closest('[data-reglage]');
+  if (!el) return;
+  const k = parseInt(el.dataset.avion, 10), cle = el.dataset.reglage;
+  if (el.type === 'checkbox') brouillonAvions[k][cle] = el.checked;
+  else {
+    const v = parseFloat(el.value);
+    if (Number.isFinite(v) && v >= 0) brouillonAvions[k][cle] = cle === 'passagers' ? Math.round(v) : v;
+  }
+  majPlanAvion(k);
+}
+function surNombreAvions() {
+  const n = Math.max(1, Math.min(12, parseInt($('#nb-avions').value || '1', 10) || 1));
+  if (n === brouillonAvions.length) return;     // rien à redessiner (sinon le clic qui a déclenché l'événement serait perdu)
+  while (brouillonAvions.length < n) brouillonAvions.push(copie(reglagesDefaut));
+  brouillonAvions.length = n;
+  afficherCartesAvions();
 }
 
 // ---------------------------------------------------------------- affichage du résultat
@@ -559,6 +790,22 @@ function afficherJournal() {
     }
     ol.appendChild(li);
   }
+}
+function afficherAvions() {
+  const zone = $('#onglets-avions');
+  zone.innerHTML = '';
+  zone.hidden = etat.avions.length < 2;
+  if (zone.hidden) return;
+  etat.avions.forEach((a, k) => {
+    const b = document.createElement('button');
+    b.className = 'onglet onglet-avion' + (k === etat.avionCourant ? ' actif' : '');
+    b.dataset.avion = k;
+    const prios = [...new Set(a.palettes.flatMap((p) => p.placements.map((q) => q.colis.priorite || 4)))].sort();
+    b.title = `Priorités embarquées : ${prios.map(libellePriorite).join(', ') || 'aucune'}`;
+    b.innerHTML = `✈ ${echapper(a.nom || `Avion ${k + 1}`)} <span class="type">${a.palettes.length} pal. · ${a.bilan.colis_places} colis${a.non_places.length ? ` · <span class="danger">${a.non_places.length} non placé(s)</span>` : ''}</span>`;
+    b.addEventListener('click', () => changerAvion(k));
+    zone.appendChild(b);
+  });
 }
 function afficherOnglets() {
   const zone = $('#onglets');
@@ -626,8 +873,13 @@ function afficherBilan() {
     ligne(`Passagers (${b.passagers})`, `${nombre(b.masse_passagers)} kg`),
     ligne('Hauteur globale', `${nombre(b.hauteur_globale)} cm`),
     ligne('Somme des hauteurs', `${nombre(b.somme_hauteurs)} cm`),
-    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_7' : 'moteur de relais (hors notebook)'}`),
+    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_8' : 'moteur de relais (hors notebook)'}`),
   ].join('');
+  if (etat.avions.length > 1) {
+    const total = (f) => etat.avions.reduce((s, a) => s + f(a), 0);
+    zone.insertAdjacentHTML('afterbegin', ligne('Avion affiché', `${echapper(etat.resultat.nom)} sur ${etat.avions.length}`)
+      + ligne('Tous les avions', `${total((a) => a.palettes.length)} pal. · ${total((a) => a.bilan.colis_places)} colis · ${nombre(total((a) => a.bilan.masse_fret))} kg`));
+  }
   $('#boutons-export').hidden = false;
   $('#info-export').hidden = true;
   const plan = $('#plan-bilan');
@@ -686,6 +938,7 @@ function surlignerQualite() {
 function afficherInfoPalette(numero) {
   const zone = $('#contenu-palette');
   const res = donnees();
+  $('#titre-palette-info').textContent = `${prefixeAvion()}Palette`;
   if (!res || numero === null) {
     if (res && res.palettes.length) {
       zone.innerHTML = `<p class="aide">Vue d'ensemble : ${res.palettes.length} palette(s) alignées dans l'ordre de confection (l'ordre réel dans l'avion est décidé par le mécanicien navigant). Cliquez sur un onglet pour le détail d'une palette.</p>`;
@@ -694,7 +947,20 @@ function afficherInfoPalette(numero) {
   }
   const p = res.palettes.find((x) => x.numero === numero);
   if (!p) return;
+  $('#titre-palette-info').textContent = `${prefixeAvion()}Palette ${p.numero}`;
   const tauxMasse = p.masse / p.masse_max;
+  const destinations = [...new Set(p.placements.map((q) => q.colis.destination || ''))];
+  const prios = [...new Set(p.placements.map((q) => q.colis.priorite || 4))].sort();
+  const munitions = p.placements.filter((q) => q.colis.munition).length;
+  const tri = [...p.placements].sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x);
+  const lignes = tri.map((q) => {
+    const c = q.colis;
+    const sel = etat.selection && etat.selection.numero === c.numero ? ' class="selectionnee"' : '';
+    return `<tr data-colis="${echapper(c.numero)}"${sel} title="${echapper([c.commentaire, ...manutention(c)].filter(Boolean).join(' · ') || 'Afficher ce colis')}">
+      <td><span class="puce" style="background:${couleurClasse(c.classe)}" title="${echapper(libelleClasse(c.classe))}"></span>${echapper(c.numero)}${c.classe ? ` <small>${echapper(c.classe)}</small>` : ''}</td><td>${nombre(q.dx)}×${nombre(q.dy)}×${nombre(q.dz)}</td>
+      <td class="nb">${nombre(c.masse, 1)}</td><td>${PRIORITES_COURTES[c.priorite || 4]}</td><td>${echapper(c.destination || '—')}</td>
+      <td>${[c.fragile ? 'Fr' : '', c.non_gerbable ? 'NG' : '', c.munition ? 'Mun' : ''].filter(Boolean).join(' ')}</td><td class="nb">${nombre(q.z)}</td></tr>`;
+  }).join('');
   const chips = p.classes.length ? p.classes.map(chipClasse).join(' ') : '<span class="aide">aucune matière dangereuse</span>';
   zone.innerHTML = `<div class="fiche-info"><dl>
     <dt>Type</dt><dd>${echapper(p.libelle_type)} · ${p.zone === 'rampe' ? '<span class="chip">rampe</span>' : 'soute'}${p.emplacements.length ? ` · emplacement ${p.emplacements.join(', ')}` : ' · <span class="danger">sans emplacement libre</span>'}</dd>
@@ -703,7 +969,13 @@ function afficherInfoPalette(numero) {
     <dt>Colis</dt><dd>${p.nombre_colis}</dd>
     ${p.gabarit ? `<dt>Gabarit (palette 8)</dt><dd>avant vide sur ${nombre(p.gabarit.vide)} cm, puis ${nombre(p.gabarit.hauteur)} cm de haut au plus sur ${nombre(p.gabarit.zone_basse)} cm</dd>` : ''}
     <dt>Classes présentes</dt><dd class="chips">${chips}</dd>
-  </dl></div>`;
+    <dt>Destination</dt><dd>${destinations.map((d) => echapper(d || 'non renseignée')).join(', ')}</dd>
+    <dt>Priorités</dt><dd>${prios.map(libellePriorite).join(', ')}${munitions ? ` · <strong>${munitions} munition(s)</strong>` : ''}</dd>
+  </dl></div>
+  <h3 class="titre-contenu">Contenu, du bas vers le haut</h3>
+  <div class="table-defilante contenu-palette"><table id="table-contenu-palette">
+    <thead><tr><th>N°</th><th title="Dimensions posées X × Y × Z (cm)">Posé (cm)</th><th>kg</th><th>Prio.</th><th>Dest.</th><th title="Fr : fragile · NG : non gerbable · Mun : munition">Manut.</th><th title="Altitude de la base (cm)">z</th></tr></thead>
+    <tbody>${lignes}</tbody></table></div>`;
 }
 function voisins(placement, palette) {
   const dessous = [], dessus = [];
@@ -726,7 +998,7 @@ function afficherInfoColis(placement, palette) {
   const c = placement.colis;
   const v = voisins(placement, palette);
   const orientationTxt = (placement.dx === c.longueur && placement.dy === c.largeur && placement.dz === c.hauteur) ? 'sens de base'
-    : 'tourné à plat (hauteur conservée)';
+    : Math.abs(placement.dz - c.hauteur) < 1e-6 ? 'tourné à plat (hauteur conservée)' : 'couché sur une autre face (hauteur changée)';
   const L = palette.largeur;
   const acces = placement.acces_iata || [];
   const bord = placement.bord_iata || [];
@@ -737,12 +1009,14 @@ function afficherInfoColis(placement, palette) {
       + (bord.length ? ` · posé contre le bord (${bord.map((a) => nomCote[a] || a).join(' et ')})` : ''))
     : '';
   zone.innerHTML = `<div class="fiche-info"><dl>
-    <dt>Numéro</dt><dd><strong>${echapper(c.numero)}</strong> · palette ${palette.numero}</dd>
+    <dt>Numéro</dt><dd><strong>${echapper(c.numero)}</strong> · ${echapper(prefixeAvion())}palette ${palette.numero}</dd>
     <dt>Dimensions saisies</dt><dd>${nombre(c.longueur, 1)} × ${nombre(c.largeur, 1)} × ${nombre(c.hauteur, 1)} cm</dd>
     <dt>Posé (X × Y × Z)</dt><dd>${nombre(placement.dx, 1)} × ${nombre(placement.dy, 1)} × ${nombre(placement.dz, 1)} cm · ${orientationTxt}</dd>
     <dt>Masse</dt><dd>${nombre(c.masse, 1)} kg</dd>
     <dt>Classe</dt><dd>${chipClasse(c.classe)} ${echapper(libelleClasse(c.classe))}${iataTxt}</dd>
-    <dt>Emballage</dt><dd>${echapper(libelleEmballage(c.emballage))}${c.fragile ? ' · <strong>fragile</strong>' : ''}</dd>
+    <dt>Emballage</dt><dd>${echapper(libelleEmballage(c.emballage))}</dd>
+    <dt>Manutention</dt><dd>${manutention(c).length ? `<strong>${manutention(c).join(' · ')}</strong>` : 'gerbable, peut être couché'}</dd>
+    <dt>Priorité</dt><dd>${libellePriorite(c.priorite)} · destination ${echapper(c.destination || 'non renseignée')}</dd>
     ${c.reference ? `<dt>N° de série</dt><dd>${echapper(c.reference)}</dd>` : ''}
     ${c.dat ? `<dt>DAT</dt><dd>${echapper(c.dat)}</dd>` : ''}
     <dt>Position</dt><dd>x = ${nombre(placement.x, 1)}, y = ${nombre(placement.y, 1)}, z = ${nombre(placement.z, 1)} cm (coin) · sommet à ${nombre(placement.z + placement.dz, 1)} cm</dd>
@@ -752,6 +1026,8 @@ function afficherInfoColis(placement, palette) {
   </dl></div>`;
 }
 function selectionnerColis(numero, palette = null, depuisListe = false) {
+  const ou = etat.indexColis[numero];
+  if (palette === null && ou && ou.avion !== etat.avionCourant) changerAvion(ou.avion);
   const res = donnees();
   if (!res) return;
   let cible = null;
@@ -781,7 +1057,7 @@ function afficherMessages() {
     const li = document.createElement('li');
     li.className = m.niveau + (m.colis && m.colis.length ? ' cliquable' : '');
     li.innerHTML = `<strong>${m.niveau === 'erreur' ? 'Erreur' : 'Attention'}</strong> · ${echapper(m.message)}`;
-    if (m.colis && m.colis.length) li.addEventListener('click', () => selectionnerColis(m.colis[0], m.palette, true));
+    if (m.colis && m.colis.length) li.addEventListener('click', () => (m.palette ? selectionnerColis(m.colis[0], m.palette, true) : selectionnerColis(m.colis[0], null, true)));
     ul.appendChild(li);
   }
 }
@@ -801,35 +1077,41 @@ function decoderTexte(octets) {
   // CSV enregistrés par Excel en français : souvent en Windows-1252, pas en UTF-8.
   try { return new TextDecoder('utf-8', { fatal: true }).decode(octets); } catch (e) { return new TextDecoder('windows-1252').decode(octets); }
 }
-/** Point d'entrée unique : le format (Excel, CSV, JSON) est reconnu à l'extension puis au contenu. */
+/** Point d'entrée unique : le format (classeur, CSV, JSON) est reconnu à l'extension puis au contenu ; pour une cargo
+ *  list, `formatImport` dit si elle est modifiée ou brute (menu « Importer… »). */
+let formatImport = 'auto';
 async function importerFichier(fichier) {
   try {
     const octets = await lireOctets(fichier);
     const entete = new Uint8Array(octets.slice(0, 4));
-    const estZip = entete[0] === 0x50 && entete[1] === 0x4b;                                  // « PK » : classeur .xlsx
+    const estZip = entete[0] === 0x50 && entete[1] === 0x4b;                                  // « PK » : classeur .xlsx ou .ods
     const estOle = entete[0] === 0xd0 && entete[1] === 0xcf && entete[2] === 0x11 && entete[3] === 0xe0;   // ancien .xls
-    if (estOle || /\.(xls|ods|numbers)$/i.test(fichier.name)) {
-      notifier(`« ${fichier.name} » n'est pas au format .xlsx. Dans Excel : Fichier > Enregistrer sous > Classeur Excel (*.xlsx), puis réimportez-le.`, true);
+    if (estOle || /\.(xls|numbers)$/i.test(fichier.name)) {
+      notifier(`« ${fichier.name} » n'est pas au format .xlsx ni .ods. Dans Excel : Fichier > Enregistrer sous > Classeur Excel (*.xlsx), puis réimportez-le.`, true);
       return;
     }
-    if (estZip || /\.(xlsx|xlsm)$/i.test(fichier.name)) await importerExcel(fichier, octets);
+    if (estZip || /\.(xlsx|xlsm|ods)$/i.test(fichier.name)) await importerExcel(fichier, octets);
     else await importerTexte(fichier, decoderTexte(octets));
   } catch (e) { notifier('Import impossible : ' + e.message, true); }
 }
 async function importerTexte(fichier, texte) {
   const rep = await api('/api/importer', { texte });
   if (!rep.colis.length) { notifier('Aucun colis lisible dans ce fichier. ' + (rep.avertissements[0] || ''), true); return; }
+  if (!rep.parametres) {        // liste CSV : même boîte de dialogue que les cargo lists
+    const avert = rep.avertissements.length ? `<ul class="avertissements-import">${rep.avertissements.map((a) => `<li>${echapper(a)}</li>`).join('')}</ul>` : '';
+    ouvrirImport(fichier.name, rep.colis.map((c) => ({ ...c, quantite: 1 })), `<p><strong>${echapper(fichier.name)}</strong> · liste CSV · ${rep.colis.length} colis lus</p>${avert}`);
+    return;
+  }
+  // projet enregistré (JSON) : colis et paramètres
   const remplacer = etat.colis.length === 0 || confirm(`Remplacer les ${etat.colis.length} colis actuels par les ${rep.colis.length} colis importés ?\n(Annuler = les ajouter à la suite)`);
   const existants = new Set(remplacer ? [] : etat.colis.map((c) => c.numero));
   const nouveaux = rep.colis.map((c) => ({ ...c, quantite: 1 })).filter((c) => !existants.has(c.numero));
   etat.colis = remplacer ? nouveaux : etat.colis.concat(nouveaux);
-  if (rep.parametres) {
-    // projet enregistré par une version précédente : l'ancienne dérogation au couloir devient « pas de couloir »
-    const anciens = { ...rep.parametres };
-    if (anciens.derogation_couloir) anciens.reduction_couloir = 0;
-    for (const k of PARAMETRES_OBSOLETES) delete anciens[k];
-    etat.parametres = { ...etat.parametres, ...anciens };
-  }
+  // projet enregistré par une version précédente : l'ancienne dérogation au couloir devient « pas de couloir »
+  const anciens = { ...rep.parametres };
+  if (anciens.derogation_couloir) anciens.reduction_couloir = 0;
+  for (const k of PARAMETRES_OBSOLETES) delete anciens[k];
+  etat.parametres = { ...etat.parametres, ...anciens };
   sauvegarderLocal(); marquerPerime(); afficherListe();
   notifier(`${nouveaux.length} colis importés depuis ${fichier.name}` + (rep.avertissements.length ? ` (${rep.avertissements.length} ligne(s) ignorée(s))` : ''));
 }
@@ -839,39 +1121,159 @@ function versBase64(tampon) {
   for (let i = 0; i < octets.length; i += 0x8000) bin += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-let importEnAttente = null;   // {nom, colis} en attente de confirmation dans la boîte de dialogue
+let importEnAttente = null;   // {nom, colis} en attente de validation dans la boîte de dialogue
 async function importerExcel(fichier, octets) {
+  const format = formatImport;
+  formatImport = 'auto';
   try {
-    const nom = /\.(xlsx|xlsm)$/i.test(fichier.name) ? fichier.name : `${fichier.name}.xlsx`;   // reconnu au contenu : on le dit au serveur
-    const rep = await api('/api/importer_cargo', { nom, contenu: versBase64(octets) });
+    const nom = /\.(xlsx|xlsm|ods)$/i.test(fichier.name) ? fichier.name : `${fichier.name}.xlsx`;   // reconnu au contenu : on le dit au serveur
+    const rep = await api('/api/importer_cargo', { nom, contenu: versBase64(octets), format });
     if (!rep.colis.length) { notifier('Aucun colis lisible dans ce fichier. ' + (rep.avertissements[0] || ''), true); return; }
-    importEnAttente = { nom: fichier.name, colis: rep.colis.map((c) => ({ ...c, quantite: 1 })) };
     const r = rep.resume;
     const pastille = (n, lib) => `<li><strong>${n}</strong> ${lib}</li>`;
-    $('#contenu-import').innerHTML = `<p><strong>${echapper(fichier.name)}</strong> · feuille « ${echapper(r.feuille)} » · numéro = 4 derniers chiffres de la colonne « ${echapper(r.colonne_serie)} »</p>
+    const dest = (r.destinations || []).filter(Boolean);
+    const resume = `<p><strong>${echapper(fichier.name)}</strong> · ${r.format === 'brute' ? 'cargo list <strong>brute</strong>, convertie en cargo list modifiée' : 'cargo list modifiée'} · feuille « ${echapper(r.feuille)} » · numéro = 4 derniers chiffres de la colonne « ${echapper(r.colonne_serie)} »</p>
       <ul class="resume-import">
         ${pastille(r.colis, 'colis lus')}
-        ${pastille(r.armes, 'armes (ARME)')}
-        ${pastille(r.pieces_securite, 'pièces de sécurité d\'armes (SECU)')}
-        ${pastille(r.dangereux, 'colis IATA (posés sur le bord côté couloir)')}
-        ${r.dat ? pastille(r.dat, 'DAT différents (les colis d\'un même DAT voyagent ensemble)') : ''}
+        ${r.armes ? pastille(r.armes, 'armes (ARME)') : ''}
+        ${r.pieces_securite ? pastille(r.pieces_securite, 'pièces de sécurité d\'armes (SECU)') : ''}
+        ${r.dangereux ? pastille(r.dangereux, 'colis IATA (non gerbables par défaut)') : ''}
+        ${r.munitions ? pastille(r.munitions, 'munitions (classe 1.4S)') : ''}
+        ${dest.length ? pastille(dest.length, `destination(s) : ${dest.map(echapper).join(', ')}`) : ''}
+        ${r.dat ? pastille(r.dat, 'DAT différents') : ''}
       </ul>
       ${rep.avertissements.length ? `<p class="aide"><strong>À vérifier</strong></p><ul class="avertissements-import">${rep.avertissements.map((a) => `<li>${echapper(a)}</li>`).join('')}</ul>` : ''}
-      <p class="aide">La température est ignorée. L'emballage est conservé à titre d'information : il ne change pas le placement. Le caractère fragile n'est pas déduit du fichier : cochez-le dans la liste sur les colis concernés. Vous pourrez corriger chaque colis dans la liste avant de lancer le calcul.</p>`;
-    $('#btn-import-ajouter').hidden = etat.colis.length === 0;
-    $('#dlg-import').showModal();
+      <p class="aide">Chaque case est modifiable : corrigez les colis avant de valider. ${r.format === 'brute' ? 'La classe IATA reste à renseigner à la main (Neutre par défaut). ' : ''}Priorité Routine par défaut. Le caractère fragile n'est pas déduit du fichier.</p>`;
+    ouvrirImport(fichier.name, rep.colis.map((c) => ({ ...c, quantite: Math.max(1, parseInt(c.quantite, 10) || 1) })), resume);
   } catch (e) { notifier('Import impossible : ' + e.message, true); }
 }
-function validerImportExcel(remplacer) {
+/** Boîte de dialogue d'import : résumé, puis tous les colis avec leurs caractéristiques modifiables. */
+function ouvrirImport(nom, colis, resumeHtml) {
+  importEnAttente = { nom, colis };
+  $('#contenu-import').innerHTML = resumeHtml + `<div class="pour-tous">Pour tous les colis :
+      <label>Priorité<select id="tous-priorite"><option value="">—</option>${optionsPriorite(0)}</select></label>
+      <label>Destination<input type="text" id="tous-destination" placeholder="—"></label>
+      <button type="button" class="secondaire petit" id="btn-tous-appliquer">Appliquer</button></div>`;
+  $('#tous-priorite').value = '';
+  $('#btn-tous-appliquer').addEventListener('click', () => {
+    const prio = $('#tous-priorite').value, dest = $('#tous-destination').value.trim();
+    for (const c of importEnAttente.colis) { if (prio) c.priorite = parseInt(prio, 10); if (dest) c.destination = dest; }
+    afficherTableImport();
+  });
+  $('#titre-import').textContent = /\.(csv|txt)$/i.test(nom) ? 'Liste importée' : 'Cargo list importée';
+  $('#btn-import-ajouter').hidden = etat.colis.length === 0;
+  $('#btn-import-direct').hidden = etat.avions.length === 0;
+  $('#erreur-import').hidden = true;
+  afficherTableImport();
+  $('#dlg-import').showModal();
+}
+function afficherTableImport() {
+  const liste = importEnAttente.colis;
+  $('#table-import thead').innerHTML = `<tr><th>N°</th><th title="Quantité : autant de colis identiques">Qté</th><th title="Longueur (cm)">L</th><th title="Largeur (cm)">l</th><th title="Hauteur (cm)">h</th><th title="Masse (kg)">kg</th>
+    <th>Classe IATA</th><th>Emballage</th><th title="Fragile : rien dessus">Fr.</th><th title="Non gerbable : le colis reste debout">Non gerb.</th><th>Munition</th>
+    <th>Priorité</th><th>Destination</th><th>DAT</th><th>Commentaire</th><th></th></tr>`;
+  const optionsEmb = (courant) => (etat.config.emballages || []).map((e) => `<option value="${echapper(e.code)}"${e.code === (courant || '') ? ' selected' : ''}>${echapper(e.code ? libelleEmballageCourt(e.code) : '—')}</option>`).join('');
+  const nb = (i, champ, v, pas) => `<td><input class="edit nb" type="number" data-i="${i}" data-champ="${champ}" value="${v}" step="${pas}" min="0"></td>`;
+  const cb = (i, champ, v) => `<td class="c-case"><input type="checkbox" data-i="${i}" data-champ="${champ}"${v ? ' checked' : ''}></td>`;
+  const tx = (i, champ, v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}><input class="edit" type="text" data-i="${i}" data-champ="${champ}" value="${echapper(v || '')}"></td>`;
+  $('#table-import tbody').innerHTML = liste.map((c, i) => `<tr>
+      ${tx(i, 'numero', c.numero, 'c-num')}${nb(i, 'quantite', c.quantite || 1, 1)}${nb(i, 'longueur', c.longueur, 0.5)}${nb(i, 'largeur', c.largeur, 0.5)}${nb(i, 'hauteur', c.hauteur, 0.5)}${nb(i, 'masse', c.masse, 0.1)}
+      <td><select class="edit" data-i="${i}" data-champ="classe">${etat.config.classes.map((cl) => `<option value="${echapper(cl.code)}"${cl.code === (c.classe || '') ? ' selected' : ''}>${echapper(cl.code || 'Neutre')}</option>`).join('')}</select></td>
+      <td><select class="edit" data-i="${i}" data-champ="emballage">${optionsEmb(c.emballage)}</select></td>
+      ${cb(i, 'fragile', c.fragile)}${cb(i, 'non_gerbable', c.non_gerbable)}${cb(i, 'munition', c.munition)}
+      <td><select class="edit" data-i="${i}" data-champ="priorite">${optionsPriorite(c.priorite)}</select></td>
+      ${tx(i, 'destination', c.destination)}${tx(i, 'dat', c.dat, 'c-dat')}${tx(i, 'commentaire', c.commentaire, 'c-commentaire')}
+      <td><button type="button" class="lien danger" data-supprimer="${i}" title="Retirer ce colis de l'import">🗑</button></td></tr>`).join('');
+  const total = liste.reduce((s, c) => s + (c.quantite || 1), 0);
+  $('#compte-import').textContent = total === liste.length ? `${liste.length} colis` : `${liste.length} lignes, ${total} colis`;
+}
+function surModifImport(e) {
+  const el = e.target.closest('[data-champ]');
+  if (!el || el.dataset.i === undefined) return;
+  const i = parseInt(el.dataset.i, 10), champ = el.dataset.champ;
+  const c = importEnAttente.colis[i];
+  try {
+    c[champ] = valeurChamp(champ, el, i, importEnAttente.colis);
+    if (champ === 'classe') {       // même règle que l'import : IATA non gerbable, 1.4S munition
+      if (etat.classes[c.classe]?.iata) { c.non_gerbable = true; el.closest('tr').querySelector('[data-champ="non_gerbable"]').checked = true; }
+      if (c.classe === '1.4S') { c.munition = true; el.closest('tr').querySelector('[data-champ="munition"]').checked = true; }
+    }
+    el.classList.remove('invalide');
+    $('#erreur-import').hidden = true;
+  } catch (erreur) {
+    el.classList.add('invalide');
+    $('#erreur-import').textContent = `Colis ${c.numero} : ${erreur.message}.`;
+    $('#erreur-import').hidden = false;
+  }
+}
+function surClicImport(e) {
+  const b = e.target.closest('[data-supprimer]');
+  if (!b) return;
+  importEnAttente.colis.splice(parseInt(b.dataset.supprimer, 10), 1);
+  afficherTableImport();
+}
+/** Contrôle la liste avant validation : dimensions et masse positives, numéros uniques. */
+function erreursImport(liste) {
+  const vus = new Set();
+  for (const c of liste) {
+    if (!c.numero) return 'un colis n\'a pas de numéro';
+    if (vus.has(c.numero)) return `le numéro « ${c.numero} » est en double`;
+    vus.add(c.numero);
+    for (const k of ['longueur', 'largeur', 'hauteur', 'masse']) if (!(c[k] > 0)) return `colis ${c.numero} : ${k} doit être un nombre positif`;
+    if (!(Number.isInteger(c.quantite || 1) && (c.quantite || 1) >= 1)) return `colis ${c.numero} : la quantité doit être un entier positif`;
+  }
+  return '';
+}
+async function validerImportExcel(mode) {
   const att = importEnAttente;
+  if (!att) { $('#dlg-import').close(); return; }
+  if ($('#table-import .invalide')) { $('#erreur-import').hidden = false; return; }
+  const erreur = erreursImport(att.colis);
+  if (erreur) { $('#erreur-import').textContent = `Corrigez : ${erreur}.`; $('#erreur-import').hidden = false; return; }
   $('#dlg-import').close();
-  if (!att) return;
+  importEnAttente = null;
+  const remplacer = mode === 'remplacer';
   const existants = new Set(remplacer ? [] : etat.colis.map((c) => c.numero));
   const nouveaux = att.colis.filter((c) => !existants.has(c.numero));
+  const ignores = att.colis.length - nouveaux.length;
+  if (mode === 'direct') {
+    if (await placerSansRecalcul(nouveaux)) notifier(`${nouveaux.length} colis de ${att.nom} ajoutés sans recalcul` + (ignores ? ` (${ignores} déjà présents, ignorés)` : '') + '.');
+    return;
+  }
   etat.colis = remplacer ? nouveaux : etat.colis.concat(nouveaux);
-  importEnAttente = null;
   sauvegarderLocal(); marquerPerime(); afficherListe(); reinitialiserFormulaire();
-  notifier(`${nouveaux.length} colis importés depuis ${att.nom}` + (att.colis.length > nouveaux.length ? ` (${att.colis.length - nouveaux.length} déjà présents, ignorés)` : '') + '. Corrigez-les si besoin dans la liste, puis cliquez sur « Confectionner les palettes ».');
+  notifier(`${nouveaux.length} colis importés depuis ${att.nom}` + (ignores ? ` (${ignores} déjà présents, ignorés)` : '') + '. Cliquez sur « Confectionner les palettes ».');
+}
+
+// ---------------------------------------------------------------- ajout de colis sans recalcul
+/** Ajoute des colis à la liste et les place dans le chargement déjà calculé, sans refaire l'optimisation. Rend vrai si
+ *  l'ajout a eu lieu. S'il faut un avion de plus, propose de relancer l'optimisation. */
+async function placerSansRecalcul(nouveaux) {
+  if (!etat.avions.length) { notifier('Aucun chargement calculé : confectionnez d\'abord les palettes.', true); return false; }
+  if (!nouveaux.length) return false;
+  const existants = new Set(etat.colis.map((c) => c.numero));
+  const doublon = nouveaux.find((c) => existants.has(c.numero));
+  if (doublon) { notifier(`Le numéro « ${doublon.numero} » existe déjà dans la liste.`, true); return false; }
+  try {
+    const rep = await api('/api/ajouter_colis', { avions: etat.avions, colis: nouveaux });
+    const perime = etat.perime;
+    etat.colis = etat.colis.concat(nouveaux);
+    sauvegarderLocal();
+    installerAvions(rep.avions, etat.avionCourant);
+    etat.perime = perime;
+    $('#bilan-perime').hidden = !perime;
+    const a = rep.ajout;
+    const morceaux = [a.places ? `${a.places} sur des palettes existantes` : '', a.nouvelles_palettes ? `${a.nouvelles_palettes} sur de nouvelles palettes` : '',
+      a.excedent ? `${a.excedent} sur une palette sans emplacement` : '', a.non_places ? `${a.non_places} impossible(s) à palettiser` : ''].filter(Boolean);
+    notifier(`Colis ajoutés sans recalcul : ${morceaux.join(', ')}.`, a.excedent > 0 || a.non_places > 0);
+    if (a.nouvel_avion && confirm(`${a.excedent} colis n'ont pas de place dans les avions calculés : il faudrait un avion de plus.\nRelancer l'optimisation complète ?`)) {
+      setTimeout(optimiser, 0);
+    }
+    return true;
+  } catch (e) {
+    notifier('Ajout impossible : ' + e.message, true);
+    return false;
+  }
 }
 async function exporter(format, extra = {}) {
   try {
@@ -881,14 +1283,20 @@ async function exporter(format, extra = {}) {
     notifier(`Fichier enregistré : ${rep.chemin} — <a href="${rep.url}" download>télécharger</a>`, false, true);
   } catch (e) { notifier('Export impossible : ' + e.message, true); }
 }
+/** Plan de chargement CSV : tous les avions (l'étape affichée pour l'avion courant, la solution finale des autres). */
 function planCsv() {
-  const res = donnees();
-  const lignes = [['palette', 'type_palette', 'zone', 'numero_colis', 'classe', 'masse_kg', 'x_cm', 'y_cm', 'z_cm', 'dim_x_cm', 'dim_y_cm', 'dim_z_cm', 'emballage', 'fragile', 'reference', 'dat', 'commentaire']];
-  for (const pal of res.palettes) {
-    const tri = [...pal.placements].sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x);
-    for (const p of tri) lignes.push([pal.numero, pal.type, pal.zone, p.colis.numero, p.colis.classe, p.colis.masse, p.x, p.y, p.z, p.dx, p.dy, p.dz, p.colis.emballage || '', p.colis.fragile ? 'oui' : 'non', p.colis.reference || '', p.colis.dat || '', p.colis.commentaire]);
-  }
-  for (const n of res.non_places) lignes.push(['', '', 'NON PLACÉ', n.colis.numero, n.colis.classe, n.colis.masse, '', '', '', n.colis.longueur, n.colis.largeur, n.colis.hauteur, n.colis.emballage || '', n.colis.fragile ? 'oui' : 'non', n.colis.reference || '', n.colis.dat || '', n.motif]);
+  const lignes = [['avion', 'palette', 'type_palette', 'zone', 'numero_colis', 'classe', 'masse_kg', 'x_cm', 'y_cm', 'z_cm', 'dim_x_cm', 'dim_y_cm', 'dim_z_cm', 'emballage', 'fragile', 'non_gerbable', 'munition', 'priorite', 'destination', 'reference', 'dat', 'commentaire']];
+  const oui = (v) => (v ? 'oui' : 'non');
+  const fin = (c) => [oui(c.fragile), oui(c.non_gerbable), oui(c.munition), libellePriorite(c.priorite), c.destination || '', c.reference || '', c.dat || ''];
+  etat.avions.forEach((a, k) => {
+    const res = k === etat.avionCourant ? donnees() : a;
+    const nom = a.nom || `Avion ${k + 1}`;
+    for (const pal of res.palettes) {
+      const tri = [...pal.placements].sort((x, y) => x.z - y.z || x.y - y.y || x.x - y.x);
+      for (const p of tri) lignes.push([nom, pal.numero, pal.type, pal.zone, p.colis.numero, p.colis.classe, p.colis.masse, p.x, p.y, p.z, p.dx, p.dy, p.dz, p.colis.emballage || '', ...fin(p.colis), p.colis.commentaire]);
+    }
+    for (const n of res.non_places) lignes.push([nom, '', '', 'NON PLACÉ', n.colis.numero, n.colis.classe, n.colis.masse, '', '', '', n.colis.longueur, n.colis.largeur, n.colis.hauteur, n.colis.emballage || '', ...fin(n.colis), n.motif]);
+  });
   return lignes.map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
 }
 
@@ -936,12 +1344,13 @@ function ouvrirFiche() {
     const tri = [...p.placements].sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x);
     const lignes = tri.map((pl) => `<tr><td>${echapper(pl.colis.numero)}</td><td>${nombre(pl.colis.longueur, 1)} × ${nombre(pl.colis.largeur, 1)} × ${nombre(pl.colis.hauteur, 1)}</td>
       <td>${nombre(pl.colis.masse, 1)}</td><td>${pl.colis.classe ? `<span class="danger">${echapper(pl.colis.classe)}</span> ${echapper(libelleClasse(pl.colis.classe))}` : '—'}</td>
-      <td>${echapper(libelleEmballage(pl.colis.emballage))}${pl.colis.fragile ? ' · <strong>fragile</strong>' : ''}</td>
+      <td>${echapper(libelleEmballage(pl.colis.emballage))}${manutention(pl.colis).length ? ` · <strong>${manutention(pl.colis).join(' · ')}</strong>` : ''}</td>
+      <td>${libellePriorite(pl.colis.priorite)}${pl.colis.destination ? ` · ${echapper(pl.colis.destination)}` : ''}</td>
       <td>${nombre(pl.dx)} × ${nombre(pl.dy)} × ${nombre(pl.dz)}</td><td>${nombre(pl.x)} ; ${nombre(pl.y)} ; ${nombre(pl.z)}</td><td>${echapper(pl.colis.commentaire || '')}</td></tr>`).join('');
     const avert = res.verification.filter((m) => m.palette === p.numero).map((m) => `<div class="avert">${m.niveau === 'erreur' ? '<strong>Erreur</strong>' : 'Attention'} : ${echapper(m.message)}</div>`).join('');
     const iata = p.classes.filter((c) => etat.classes[c]?.iata);
     return `<div class="page-fiche">
-      <div class="entete-fiche"><div><h1>Fiche palette n° ${p.numero}</h1><div>${echapper(p.libelle_type)} · ${p.zone === 'rampe' ? 'RAMPE' : 'soute'} · établie le ${date}</div></div>
+      <div class="entete-fiche"><div><h1>${echapper(prefixeAvion())}Fiche palette n° ${p.numero}</h1><div>${echapper(p.libelle_type)} · ${p.zone === 'rampe' ? 'RAMPE' : 'soute'} · établie le ${date}</div></div>
       <div style="text-align:right"><strong>Palettisation A400M</strong><br>ETAA – transit aérien</div></div>
       <div class="resume-fiche">
         <div><div class="cle">Masse nette (kg)</div><div class="valeur">${nombre(p.masse, 1)}</div></div>
@@ -955,7 +1364,7 @@ function ouvrirFiche() {
       </div>
       <p><strong>Matières dangereuses :</strong> ${iata.length ? iata.map((c) => `${echapper(c)} (${echapper(libelleClasse(c))})`).join(', ') + ' — étiquette visible depuis un côté' : 'aucune'}${p.classes.some((c) => ['ARME', 'SECU'].includes(c)) ? ' · <strong>armement</strong>' : ''}</p>
       ${plan2D(p)}
-      <table><thead><tr><th>N° colis</th><th>Dimensions L × l × h (cm)</th><th>kg</th><th>Classe</th><th>Emballage</th><th>Posé X × Y × Z (cm)</th><th>Position x ; y ; z (cm)</th><th>Commentaire</th></tr></thead><tbody>${lignes}</tbody></table>
+      <table><thead><tr><th>N° colis</th><th>Dimensions L × l × h (cm)</th><th>kg</th><th>Classe</th><th>Emballage · manutention</th><th>Priorité · destination</th><th>Posé X × Y × Z (cm)</th><th>Position x ; y ; z (cm)</th><th>Commentaire</th></tr></thead><tbody>${lignes}</tbody></table>
       ${avert}
       <div class="signature"><div>Confectionnée par (nom, grade)</div><div>Contrôlée par (nom, grade) – signature</div></div>
     </div>`;
@@ -1007,13 +1416,15 @@ async function initialiser() {
   afficherListe();
   $('#formulaire-colis').addEventListener('submit', surSoumission);
   $('#btn-annuler-edition').addEventListener('click', reinitialiserFormulaire);
-  $('#f-classe').addEventListener('change', majAideClasse);
+  $('#f-classe').addEventListener('change', surChangementClasse);
+  $('#btn-ajouter-direct').addEventListener('click', surAjoutDirect);
   $('#table-colis').addEventListener('click', surClicListe);
   $('#table-colis').addEventListener('change', surModifListe);
   $('#table-colis').addEventListener('keydown', surToucheListe);
   $('#btn-vider').addEventListener('click', () => {
     if (!etat.colis.length || confirm('Supprimer tous les colis de la liste ?')) {
-      etat.colis = []; etat.resultat = null; etat.selection = null; sauvegarderLocal(); afficherListe(); afficherOnglets();
+      etat.colis = []; etat.resultat = null; etat.avions = []; etat.avionCourant = 0; etat.indexColis = {}; etat.selection = null;
+      sauvegarderLocal(); afficherListe(); afficherOnglets(); afficherAvions(); majBoutonsDirects();
       $('#message-vue').hidden = false; vue.vider(); vue.demanderRendu(); afficherMessages(); $('#grille-bilan').innerHTML = '<p class="vide">Lancez un calcul pour obtenir le bilan.</p>'; $('#boutons-export').hidden = true;
       afficherInfoColis(null); afficherInfoPalette(null); $('#legende').innerHTML = ''; afficherEtapes(); afficherJournal(); reinitialiserFormulaire();
       afficherQualite(); $('#plan-bilan').hidden = true; $('#bilan-perime').hidden = true; etat.perime = false;
@@ -1037,11 +1448,41 @@ async function initialiser() {
     notifier(`${rep.titre} : ${rep.colis.length} ligne(s) chargée(s)` + (rep.parametres ? ' avec les paramètres du notebook' : '')
       + ((rep.avertissements || []).length ? ` — ${rep.avertissements[0]}` : '') + '. Cliquez sur « Confectionner les palettes ».');
   });
-  $('#btn-import-remplacer').addEventListener('click', () => validerImportExcel(true));
-  $('#btn-import-ajouter').addEventListener('click', () => validerImportExcel(false));
+  $('#btn-import-remplacer').addEventListener('click', () => validerImportExcel('remplacer'));
+  $('#btn-import-ajouter').addEventListener('click', () => validerImportExcel('ajouter'));
+  $('#btn-import-direct').addEventListener('click', () => validerImportExcel('direct'));
   $('#btn-import-annuler').addEventListener('click', () => { importEnAttente = null; $('#dlg-import').close(); });
-  $('#btn-importer').addEventListener('click', () => $('#fichier-import').click());
-  $('#fichier-import').addEventListener('change', (e) => { if (e.target.files[0]) importerFichier(e.target.files[0]); e.target.value = ''; });
+  $('#table-import').addEventListener('change', surModifImport);
+  $('#table-import').addEventListener('click', surClicImport);
+  // Menu « Importer… » : cargo list modifiée, cargo list brute, ou liste CSV / projet JSON
+  const menuImport = $('#menu-import');
+  const basculerMenu = (ouvert) => { menuImport.hidden = !ouvert; $('#btn-importer').setAttribute('aria-expanded', String(ouvert)); };
+  $('#btn-importer').addEventListener('click', (e) => { e.stopPropagation(); basculerMenu(menuImport.hidden); });
+  menuImport.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-format]');
+    if (!b) return;
+    formatImport = b.dataset.format === 'texte' ? 'auto' : b.dataset.format;
+    $('#fichier-import').accept = b.dataset.format === 'texte' ? '.csv,.txt,.json' : '.xlsx,.xlsm,.ods';
+    basculerMenu(false);
+    $('#fichier-import').click();
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.menu-import')) basculerMenu(false); });
+  // Avions
+  $('#btn-avions-ok').addEventListener('click', () => fermerDialogueAvions(copie(brouillonAvions)));
+  $('#btn-avions-annuler').addEventListener('click', () => fermerDialogueAvions(null));
+  $('#dlg-avions').addEventListener('close', () => { if (finDialogueAvions) fermerDialogueAvions(null); });
+  $('#nb-avions').addEventListener('change', surNombreAvions);
+  $('#liste-avions').addEventListener('change', surReglageAvion);
+  // Contenu de la palette (colonne de droite) : un clic sur une ligne sélectionne le colis
+  $('#contenu-palette').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-colis]');
+    if (tr && etat.paletteCourante !== 'ensemble') selectionnerColis(tr.dataset.colis, etat.paletteCourante, true);
+  });
+  $('#fichier-import').addEventListener('change', (e) => {
+    if (e.target.files[0]) importerFichier(e.target.files[0]);
+    e.target.value = '';
+    e.target.accept = '.xlsx,.xlsm,.ods,.csv,.txt,.json';
+  });
   $('#btn-enregistrer').addEventListener('click', () => exporter('projet'));
   $('#btn-exporter-colis').addEventListener('click', () => exporter('colis_csv'));
   $('#btn-optimiser').addEventListener('click', optimiser);
@@ -1052,7 +1493,7 @@ async function initialiser() {
     afficherOnglets(); afficherVue(); surlignerQualite();
   });
   $('#btn-plan-csv').addEventListener('click', () => exporter('plan_csv', { contenu: planCsv() }));
-  $('#btn-plan-json').addEventListener('click', () => exporter('plan_json', { resultat: etat.resultat }));
+  $('#btn-plan-json').addEventListener('click', () => exporter('plan_json', { resultat: etat.avions.length > 1 ? { avions: etat.avions } : etat.resultat }));
   $('#btn-fiche').addEventListener('click', ouvrirFiche);
   $('#btn-fiche-fermer').addEventListener('click', () => $('#dlg-fiche').close());
   $('#btn-fiche-imprimer').addEventListener('click', () => window.print());
@@ -1090,7 +1531,7 @@ async function initialiser() {
   });
 
   // Accès pour les tests automatisés
-  window.palettiseur = { etat, optimiser, selectionnerColis, vue: () => vue };
+  window.palettiseur = { etat, optimiser, selectionnerColis, changerAvion, placerSansRecalcul, vue: () => vue };
 }
 
 initialiser().catch((e) => { console.error(e); notifier('Initialisation impossible : ' + e.message, true); });

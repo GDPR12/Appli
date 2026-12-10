@@ -106,7 +106,7 @@ def test_partition_par_dat_comme_le_notebook():
     # D1 : A et B incompatibles -> deux sous-groupes ; l'ordinaire rejoint le premier groupe compatible
     assert par_numero["1"] == par_numero["3"] == par_numero["4"] and par_numero["2"] != par_numero["1"]
     assert par_numero["1"][:2] == ("DAT", "D1") and par_numero["2"][:2] == ("DAT", "D1")
-    assert par_numero["5"] == par_numero["6"] == ("DAT", "D2", 0)
+    assert par_numero["5"] == par_numero["6"] == ("DAT", "D2", 0, "", 4)              # + destination et priorité (CDP_8)
     assert par_numero["7"] == ("colis", "7")                                   # sans DAT : indépendant
     assert all(c[0] == "colis" for c in partition(lot, R, regrouper=False).values())
 
@@ -137,13 +137,15 @@ def test_un_dat_conflictuel_est_divise_en_groupes_compatibles():
     assert not [m for m in verifier(res) if m.code == "dat_reparti"]           # sous-groupes compatibles respectés
 
 
-def test_regroupement_impossible_est_relache_puis_signale():
-    """Un DAT trop volumineux pour une palette : le moteur relâche le regroupement avant de changer de moteur."""
+def test_un_dat_trop_gros_est_reparti_puis_signale():
+    """CDP_8 : le regroupement par DAT est une préférence. Un DAT trop volumineux pour une palette est réparti par le
+    notebook lui-même, sans relâcher l'option ni changer de moteur ; la vérification le signale en avertissement."""
     lot = [Colis(f"g{i}", 200, 150, 100, 900, dat="GROS") for i in range(5)]      # 4,5 t : plus d'une palette
     res = opt.optimiser(lot, Parametres(temps_limite=3))
     assert res.moteur == "notebook" and not res.non_places and erreurs(res) == []
-    assert "est impossible avec les règles actuelles" in res.journal[0]["texte"] and "regroupement par DAT : non" in res.journal[0]["texte"]
-    assert [m for m in verifier(res) if m.code == "dat_reparti"]               # le plan le signale
+    assert len(res.palettes) >= 2 and "impossible avec les règles actuelles" not in res.journal[0]["texte"]
+    reparti = [m for m in verifier(res) if m.code == "dat_reparti"]
+    assert reparti and all(m.niveau == "avertissement" for m in reparti)        # le plan le signale
     sans = opt.optimiser(lot, Parametres(temps_limite=3, regrouper_par_dat=False))
     assert not [m for m in verifier(sans) if m.code == "dat_reparti"]
 

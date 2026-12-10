@@ -13,7 +13,7 @@ from itertools import combinations
 
 from . import avion
 from .dat import partition as dat_partition
-from .geometrie import cotes_visibles, en_contact, orientations, se_chevauchent, supports, taux_support
+from .geometrie import cotes_visibles, en_contact, fautes_munitions, orientations, se_chevauchent, supports, taux_support
 from .iata import ReglesSeparation, classe as classe_de, regles as regles_par_defaut
 from .modeles import Palette, Parametres, Resultat
 
@@ -46,7 +46,7 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
         if not any(abs(p.dx - o[0]) < 1e-6 and abs(p.dy - o[1]) < 1e-6 and abs(p.dz - o[2]) < 1e-6
                    for o in orientations(c)):
             msgs.append(Message("erreur", "orientation", f"Colis {c.numero} : orientation non autorisée "
-                                f"(la hauteur saisie doit rester verticale).", n, [c.numero]))
+                                f"(colis non gerbable : la hauteur saisie doit rester verticale).", n, [c.numero]))
         # Dans le volume
         if p.x < -jeu or p.y < -jeu or p.z < -jeu or p.x2 > L + jeu or p.y2 > W + jeu or p.z2 > H + jeu:
             msgs.append(Message("erreur", "volume", f"Colis {c.numero} dépasse du volume de la palette {n}.",
@@ -81,6 +81,27 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
         if c.fragile and abs(p.z2 - pal.hauteur) <= jeu and len(pls) > 1:
             msgs.append(Message("avertissement", "fragile_sommet", f"Colis fragile {c.numero} au sommet de la "
                                 "palette : risque d'écrasement par les sangles / le filet.", n, [c.numero]))
+    # Munitions : chargées en dernier, au sol ou sur des munitions, rien d'autre au-dessus, accessibles par un côté
+    if any(p.colis.munition for p in pls):
+        for i, motif in fautes_munitions([(p.x, p.y, p.z, p.x2, p.y2, p.z2, p.colis.munition) for p in pls], 1e-3):
+            c = pls[i].colis
+            texte = ("repose sur un colis qui n'est pas une munition" if motif == "appui"
+                     else "a au-dessus d'elle un colis qui n'est pas une munition")
+            msgs.append(Message("erreur", "munition", f"Munition {c.numero} {texte} : sa colonne doit rester libre pour "
+                                "les munitions, chargées en dernier.", n, [c.numero]))
+        for p in pls:
+            if p.colis.munition and not cotes_visibles(p, pls, pal.type.axe_cotes):
+                msgs.append(Message("erreur", "munition", f"Munition {p.colis.numero} masquée des deux côtés : elle doit "
+                                    "rester accessible par un côté de la palette.", n, [p.colis.numero]))
+    # TRIPAL : rien d'autre que l'objet qui l'exige
+    if pal.type.code == "TRIPAL" and len(pls) > 1:
+        msgs.append(Message("erreur", "tripal", f"Palette {n} (TRIPAL) : {len(pls)} colis, alors qu'une TRIPAL ne porte que "
+                            "l'objet qui l'exige.", n, [p.colis.numero for p in pls]))
+    # Destination : une seule par palette (CDP_8, si le regroupement par destination est activé)
+    destinations = sorted({p.colis.destination for p in pls})
+    if params.regrouper_par_destination and len(destinations) > 1:
+        msgs.append(Message("erreur", "destination", f"Palette {n} : plusieurs destinations "
+                            f"({', '.join(d or 'non renseignée' for d in destinations)}) sur une même palette.", n))
     # Chevauchements
     for p, q in combinations(pls, 2):
         if se_chevauchent(p, q):
@@ -125,11 +146,12 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
 
 
 def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparation) -> list[Message]:
-    """Regroupement par DAT (notebook CDP_7) : un sous-groupe compatible d'un DAT reste sur une seule palette."""
+    """Regroupement par DAT (notebook CDP_8) : préférence, signalée quand un groupe est réparti sur plusieurs palettes."""
     if not params.regrouper_par_dat:
         return []
     placements = [(pal.numero, pl.colis) for pal in resultat.palettes for pl in pal.placements]
-    cles = dat_partition([c for _, c in placements], regles, True)
+    cles = dat_partition([c for _, c in placements], regles, True, params.regrouper_par_destination,
+                         params.regrouper_par_priorite)
     destinations: dict[tuple, dict[int, list[str]]] = {}
     for numero, c in placements:
         cle = cles[id(c)]
@@ -140,9 +162,9 @@ def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparati
         if len(par_palette) > 1:
             colis = [numero for liste in par_palette.values() for numero in liste]
             msgs.append(Message("avertissement", "dat_reparti",
-                                f"DAT {cle[1]} : réparti sur les palettes {', '.join(map(str, sorted(par_palette)))} alors "
-                                "que le regroupement par DAT est demandé (le moteur rapide de l'application ne le "
-                                "garantit pas).", None, colis))
+                                f"DAT {cle[1]} : réparti sur les palettes {', '.join(map(str, sorted(par_palette)))}. Le "
+                                "regroupement par DAT est une préférence (CDP_8) : le nombre de palettes et la priorité "
+                                "passent avant.", None, colis))
     return msgs
 
 

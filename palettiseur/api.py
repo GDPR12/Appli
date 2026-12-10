@@ -11,7 +11,7 @@ import time
 import traceback
 import uuid
 
-from . import avion, fichiers, import_cargo
+from . import avion, fichiers, flotte, import_cargo
 from .emballages import emballages
 from .coloriage import heat_map
 from .geometrie import cotes_bord, cotes_visibles
@@ -43,7 +43,7 @@ EXEMPLES = [
                     "dangereuses (classes 9, 3 et 2.2)."},
     {"cle": "cdp", "titre": "CDP – 54 colis du notebook",
      "description": "Les 54 colis de la cellule 2 du notebook (numéros à 4 chiffres, DAT, catégories A et B) avec ses "
-                    "paramètres (CDP_7), sans le gabarit de la palette 8."},
+                    "paramètres (CDP_8), sans le gabarit de la palette 8."},
     {"cle": "iata", "titre": "Mixte – matières dangereuses, armement et BIPAL",
      "description": "Liste variée : classes IATA incompatibles, armement, fragiles et un colis de 3 m."},
 ]
@@ -125,6 +125,73 @@ def lancer_optimisation(liste_colis: list[dict], parametres: dict | None, progre
     return resultat_vers_dict(optimiser(colis, params, progression=progression))
 
 
+def _avion_vers_dict(avion_: dict) -> dict:
+    d = resultat_vers_dict(avion_["resultat"])
+    d["nom"], d["reglages"] = avion_["nom"], avion_["reglages"]
+    return d
+
+
+def lancer_flotte(liste_colis: list[dict], parametres: dict | None, avions: list[dict] | None = None,
+                  progression=None) -> dict:
+    """Calcul sur un ou plusieurs avions (réglages propres de chacun dans ``avions``) : ``{"avions": [résultat de
+    chaque avion, avec "nom" et "reglages"], "excedent": [colis sans place], "journal": [texte]}``."""
+    params = Parametres.depuis_dict(parametres)
+    colis = colis_depuis_liste(liste_colis)
+    sortie = flotte.optimiser_flotte(colis, params, avions or [{}], progression=progression)
+    return {"avions": [_avion_vers_dict(a) for a in sortie["avions"]],
+            "excedent": [c.vers_dict() for c in sortie["excedent"]], "journal": sortie["journal"]}
+
+
+def estimer_avions(liste_colis: list[dict], parametres: dict | None) -> dict:
+    """Calcul sommaire du nombre d'avions (volume, destinations, construction rapide) et réglages par défaut."""
+    params = Parametres.depuis_dict(parametres)
+    estimation = flotte.estimer(colis_depuis_liste(liste_colis), params)
+    estimation["reglages"] = flotte.reglages_avion(params)
+    return estimation
+
+
+def ajouter_colis(avions: list[dict], liste_colis: list[dict]) -> dict:
+    """Ajoute des colis à un résultat sans refaire le calcul. ``avions`` : les résultats de chaque avion tels que
+    l'interface les a reçus. Retourne les résultats mis à jour et le bilan de l'ajout (``nouvel_avion`` : il faudrait
+    un avion de plus, l'interface propose alors de relancer l'optimisation)."""
+    if not avions:
+        raise ValueError("aucun calcul à compléter : confectionnez d'abord les palettes")
+    nouveaux = colis_depuis_liste(liste_colis)
+    etats = []
+    for a in avions:
+        params = Parametres.depuis_dict(a.get("parametres"))
+        etats.append((params, flotte.palettes_depuis_dicts(a.get("palettes", []), params)))
+    bilan = flotte.ajouter_sans_recalcul(etats, nouveaux)
+    sortie = []
+    for k, (a, (params, palettes)) in enumerate(zip(avions, etats)):
+        non_places = [(Colis.depuis_dict(n["colis"]), n["motif"]) for n in a.get("non_places", [])]
+        if k == len(avions) - 1:
+            non_places += bilan["non_places"]
+        ajoutes = [c.numero for c, j, _ in bilan["places"] + bilan["nouvelles_palettes"] + bilan["excedent"] if j == k]
+        journal = list(a.get("journal", []))
+        if ajoutes:
+            journal.append({"phase": 6, "titre": "Colis ajoutés sans recalcul", "duree": 0.0, "ignoree": False,
+                            "texte": f"{len(ajoutes)} colis ajouté(s) là où ils tiennent : {', '.join(ajoutes)}."})
+        res = Resultat(palettes, non_places, params, a.get("duree", 0.0), a.get("iterations", 0),
+                       a.get("moteur", "notebook"), a.get("statut", "ok"), [], journal)
+        d = resultat_vers_dict(res)
+        etapes = [e for e in a.get("etapes", []) if e.get("cle") != "finale"]
+        finale = next((e for e in a.get("etapes", []) if e.get("cle") == "finale"), None)
+        if finale is not None:
+            etapes.append(dict(finale, nombre_palettes=len(palettes), indicateurs=d["indicateurs"],
+                               positions=sum(p.type.positions for p in palettes),
+                               somme_hauteurs=round(sum(p.hauteur for p in palettes), 1)))
+        d["etapes"] = etapes
+        d["nom"], d["reglages"] = a.get("nom", f"Avion {k + 1}"), a.get("reglages") or flotte.reglages_avion(params)
+        sortie.append(d)
+    resume = {"places": len(bilan["places"]), "nouvelles_palettes": len(bilan["nouvelles_palettes"]),
+              "excedent": len(bilan["excedent"]), "non_places": len(bilan["non_places"]),
+              "nouvel_avion": bilan["nouvel_avion"],
+              "detail": [{"colis": c.numero, "avion": j + 1, "palette": n, "mode": mode}
+                         for mode in ("places", "nouvelles_palettes", "excedent") for c, j, n in bilan[mode]]}
+    return {"avions": sortie, "ajout": resume}
+
+
 # ---------------------------------------------------------------------------
 # Calcul en arrière-plan : le calcul peut durer plusieurs minutes (budget de 180 s par défaut), on le lance dans un
 # fil et l'interface interroge son avancement.
@@ -144,8 +211,9 @@ _TRAVAUX: dict[str, dict] = {}
 _VERROU_TRAVAUX = threading.Lock()
 
 
-def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None) -> dict:
-    """Lance le calcul dans un fil et retourne ``{"id", "budget"}`` ; ``etat_optimisation`` donne l'avancement."""
+def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None, avions: list[dict] | None = None) -> dict:
+    """Lance le calcul dans un fil et retourne ``{"id", "budget"}`` ; ``etat_optimisation`` donne l'avancement. Avec
+    ``avions`` (réglages de chaque avion), le calcul porte sur plusieurs avions (``lancer_flotte``)."""
     params = Parametres.depuis_dict(parametres)
     with _VERROU_TRAVAUX:
         if any(t["etat"] == "en_cours" for t in _TRAVAUX.values()):
@@ -155,15 +223,21 @@ def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None) -> d
         identifiant = uuid.uuid4().hex[:12]
         maintenant = time.time()
         travail = {"id": identifiant, "etat": "en_cours", "phase": "preparation", "debut": maintenant,
-                   "debut_phase": maintenant, "budget_phase": None, "budget": params.temps_limite}
+                   "debut_phase": maintenant, "budget_phase": None, "budget": params.temps_limite,
+                   "avion": 1, "avions": len(avions) if avions else 1}
         _TRAVAUX[identifiant] = travail
 
-    def progression(phase: str, budget: float | None = None) -> None:
+    def progression(phase: str, budget: float | None = None, avion_: int | None = None, avions_: int | None = None) -> None:
         travail.update(phase=phase, debut_phase=time.time(), budget_phase=budget)
+        if avion_ is not None:
+            travail.update(avion=avion_, avions=avions_)
 
     def executer() -> None:
         try:
-            resultat = lancer_optimisation(liste_colis, parametres, progression)
+            if avions is not None:
+                resultat = lancer_flotte(liste_colis, parametres, avions, progression)
+            else:
+                resultat = lancer_optimisation(liste_colis, parametres, progression)
             travail["resultat"] = resultat
             travail["etat"] = "termine"
         except Exception as erreur:  # noqa: BLE001 - l'erreur est rendue à l'interface
@@ -188,7 +262,8 @@ def etat_optimisation(identifiant: str) -> dict:
                "libelle": LIBELLES_PHASES.get(travail["phase"], travail["phase"]),
                "ecoule": round(maintenant - travail["debut"], 1),
                "ecoule_phase": round(maintenant - travail["debut_phase"], 1),
-               "budget_phase": travail["budget_phase"], "budget": travail["budget"]}
+               "budget_phase": travail["budget_phase"], "budget": travail["budget"],
+               "avion": travail.get("avion", 1), "avions": travail.get("avions", 1)}
     if travail["etat"] == "termine":
         reponse["resultat"] = travail["resultat"]
     elif travail["etat"] == "erreur":
@@ -230,17 +305,18 @@ def importer_texte(texte: str) -> dict:
     return {"colis": [c.vers_dict() for c in colis], "avertissements": avert, "parametres": None}
 
 
-def importer_cargo(nom: str, contenu_base64: str) -> dict:
-    """Importe un manifeste Excel (.xlsx) envoyé par l'interface (contenu encodé en base64)."""
-    if not str(nom).lower().endswith((".xlsx", ".xlsm")):
-        raise ValueError("format non pris en charge : choisissez un fichier Excel .xlsx "
+def importer_cargo(nom: str, contenu_base64: str, format: str = "auto") -> dict:
+    """Importe une cargo list (.xlsx ou .ods) envoyée par l'interface (contenu encodé en base64). ``format`` :
+    ``"modifiee"``, ``"brute"`` (convertie en modifiée avant lecture) ou ``"auto"``."""
+    if not str(nom).lower().endswith((".xlsx", ".xlsm", ".ods")):
+        raise ValueError("format non pris en charge : choisissez un classeur Excel .xlsx ou LibreOffice .ods "
                          "(Fichier > Enregistrer sous > Classeur Excel)")
     try:
         contenu = base64.b64decode(contenu_base64, validate=True)
     except (binascii.Error, ValueError):
         raise ValueError("fichier illisible (encodage invalide)") from None
     try:
-        resultat = import_cargo.lire_manifeste(contenu)
+        resultat = import_cargo.lire_manifeste(contenu, format if format in ("modifiee", "brute") else "auto")
     except ErreurXlsx as e:
         raise ValueError(str(e)) from None
     resultat["parametres"] = None
@@ -292,4 +368,9 @@ def _exemple_iata() -> list[dict]:
         d.setdefault("fragile", False)
         d.setdefault("classe", "")
         d.setdefault("commentaire", "")
+        # mêmes valeurs par défaut que l'import : colis IATA debout, 1.4S = munitions, priorité routine
+        d.setdefault("non_gerbable", classe_de(d["classe"]).iata)
+        d.setdefault("munition", d["classe"] == "1.4S")
+        d.setdefault("priorite", 4)
+        d.setdefault("destination", "")
     return base

@@ -19,12 +19,12 @@ class ClasseColis:
     code: str
     libelle: str
     couleur: str          # couleur d'affichage (hex)
-    iata: bool            # étiquette IATA (pictogramme) -> accès imposé par une face de largeur (notebook CDP_7)
+    iata: bool            # étiquette IATA (pictogramme) -> accès imposé par une face de largeur (notebook CDP_8)
     description: str = ""
 
     @property
     def visible(self) -> bool:
-        """Accès imposé par l'une des deux faces de largeur : les vraies classes IATA seulement. Dans le notebook CDP_7
+        """Accès imposé par l'une des deux faces de largeur : les vraies classes IATA seulement. Dans le notebook CDP_8
         (``necessite_acces_iata``), les catégories artificielles « A » (armes) et « B » (pièces de sécurité d'armes) ne
         portent qu'une incompatibilité, sans accès latéral imposé."""
         return self.iata
@@ -32,7 +32,7 @@ class ClasseColis:
 
 # Ordre d'affichage du menu déroulant de l'interface.
 CLASSES: list[ClasseColis] = [
-    ClasseColis("",     "Aucun (colis ordinaire)",                       "#b8c2cc", False),
+    ClasseColis("",     "Neutre (colis ordinaire)",                      "#b8c2cc", False),
     ClasseColis("1",    "Explosifs (classe 1)",                          "#ff7f0e", True,
                 "Munitions, artifices, charges… hors 1.4S."),
     ClasseColis("1.4S", "Explosifs 1.4S (danger minime)",                "#ffbb78", True,
@@ -72,7 +72,7 @@ def classe(code: str | None) -> ClasseColis:
 
 
 def classe_notebook(code: str | None):
-    """Code de classe de l'application -> champ ``iata`` du notebook CDP_7 : ``A`` (armes) et ``B`` (pièces de sécurité
+    """Code de classe de l'application -> champ ``iata`` du notebook CDP_8 : ``A`` (armes) et ``B`` (pièces de sécurité
     d'armes) sont des catégories artificielles d'incompatibilité ; 0 pour un colis ordinaire."""
     code = (code or "").strip()
     return {"": 0, "ARME": "A", "SECU": "B", "9L": "9"}.get(code, code)

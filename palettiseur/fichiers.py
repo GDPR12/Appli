@@ -10,7 +10,7 @@ from datetime import datetime
 from .modeles import Colis, Resultat
 
 COLONNES_CSV = ["numero", "longueur", "largeur", "hauteur", "masse", "classe", "fragile", "emballage", "reference", "dat",
-                "commentaire"]
+                "commentaire", "priorite", "destination", "non_gerbable", "munition"]
 
 # Noms de colonnes acceptés à l'import (minuscules, sans accents)
 ALIAS = {
@@ -25,6 +25,10 @@ ALIAS = {
     "reference": ["reference", "serie", "numero de serie", "serial", "sscc"],
     "dat": ["dat", "n dat", "numero dat", "cargo nat ref 1"],
     "commentaire": ["commentaire", "comment", "description", "libelle", "libellé", "contenu", "remarque"],
+    "priorite": ["priorite", "priorité", "priority"],
+    "destination": ["destination", "arrival", "arrivee"],
+    "non_gerbable": ["non gerbable", "non_gerbable"],
+    "munition": ["munition", "munitions"],
 }
 
 
@@ -92,7 +96,8 @@ def ecrire_csv(colis: list[Colis]) -> str:
     w.writerow(COLONNES_CSV)
     for c in colis:
         w.writerow([c.numero, c.longueur, c.largeur, c.hauteur, c.masse, c.classe, "oui" if c.fragile else "non",
-                    c.emballage, c.reference, c.dat, c.commentaire])
+                    c.emballage, c.reference, c.dat, c.commentaire, c.priorite, c.destination,
+                    "oui" if c.non_gerbable else "non", "oui" if c.munition else "non"])
     return sortie.getvalue()
 
 

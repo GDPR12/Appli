@@ -19,8 +19,15 @@
   </div>
   <div class="actions">
     <select id="sel-exemple" class="secondaire" title="Charger un jeu de colis d'exemple"><option value="">Exemples…</option></select>
-    <button id="btn-importer" class="secondaire" title="Importer un manifeste Excel (.xlsx, format CARGO), une liste CSV (MEAT/SILRIA) ou un projet JSON : le format est reconnu automatiquement">Importer…</button>
-    <input type="file" id="fichier-import" accept=".xlsx,.xlsm,.csv,.txt,.json" hidden>
+    <div class="menu-import">
+      <button id="btn-importer" class="secondaire" aria-haspopup="menu" aria-expanded="false" title="Importer une cargo list (modifiée ou brute, .xlsx ou .ods), une liste CSV ou un projet JSON">Importer… ▾</button>
+      <div class="menu" id="menu-import" role="menu" hidden>
+        <button type="button" role="menuitem" data-format="modifiee">Cargo list modifiée <small>.xlsx, .ods · format CARGO déjà préparé</small></button>
+        <button type="button" role="menuitem" data-format="brute">Cargo list brute <small>.xlsx, .ods · convertie puis traitée comme une liste modifiée</small></button>
+        <button type="button" role="menuitem" data-format="texte">Liste CSV ou projet JSON <small>.csv, .txt, .json</small></button>
+      </div>
+    </div>
+    <input type="file" id="fichier-import" accept=".xlsx,.xlsm,.ods,.csv,.txt,.json" hidden>
     <button id="btn-enregistrer" class="secondaire" title="Enregistrer la liste de colis et les paramètres (JSON)">Enregistrer</button>
     <button id="btn-parametres" class="secondaire" title="Paramètres de l'avion, des palettes et des règles">⚙ Paramètres</button>
     <button id="btn-optimiser" class="primaire" title="Calculer la répartition des colis sur les palettes">▶ Confectionner les palettes</button>
@@ -56,8 +63,18 @@
           </label>
           <label>Quantité<input type="number" id="f-quantite" min="1" step="1" value="1"></label>
         </div>
-        <div class="cases">
+        <div class="grille-2">
+          <label title="Priorité de transport : les colis AOG partent en premier (avion 1), puis Immédiat, Urgent et Routine">Priorité
+            <select id="f-priorite"><option value="1">AOG</option><option value="2">Immédiat</option><option value="3">Urgent</option><option value="4" selected>Routine</option></select>
+          </label>
+          <label title="Destination (colonne « Arrival » de la cargo list) : une seule destination par palette">Destination
+            <input type="text" id="f-destination" placeholder="ex. GOOY (facultatif)">
+          </label>
+        </div>
+        <div class="cases ligne-cases">
           <label class="case"><input type="checkbox" id="f-fragile"> Fragile (rien dessus)</label>
+          <label class="case" title="Coché : le colis reste debout (seules les rotations à plat sont permises). Décoché : il peut être couché sur une autre face."><input type="checkbox" id="f-non-gerbable"> Non gerbable</label>
+          <label class="case" title="Munition : chargée en dernier, au sol sur un bord accessible ; seules d'autres munitions peuvent aller dessus"><input type="checkbox" id="f-munition"> Munition</label>
         </div>
         <label title="Numéro de DAT (« Cargo Nat Ref 1 ») : les colis d'un même DAT voyagent ensemble sur une palette">DAT
           <input type="text" id="f-dat" placeholder="ex. DAT12301531890 (facultatif)">
@@ -69,6 +86,7 @@
         <div class="boutons-formulaire">
           <button type="submit" id="btn-ajouter" class="primaire">＋ Ajouter le colis</button>
           <button type="button" id="btn-annuler-edition" class="secondaire" hidden>Annuler</button>
+          <button type="button" id="btn-ajouter-direct" class="secondaire" hidden title="Ajoute le colis à la liste et le place là où il tient dans le chargement déjà calculé, sans refaire l'optimisation">⤓ Placer sans recalcul</button>
         </div>
         <p class="erreur" id="erreur-formulaire" hidden></p>
       </form>
@@ -89,7 +107,7 @@
         <table id="table-colis">
           <thead>
             <tr>
-              <th>N°</th><th title="Quantité">Qté</th><th title="Longueur (cm)">L</th><th title="Largeur (cm)">l</th><th title="Hauteur (cm)">h</th><th title="Masse (kg)">kg</th><th>Classe</th><th title="Fragile : rien dessus">Fr.</th><th>DAT</th><th>Palette</th><th></th>
+              <th>N°</th><th title="Quantité">Qté</th><th title="Longueur (cm)">L</th><th title="Largeur (cm)">l</th><th title="Hauteur (cm)">h</th><th title="Masse (kg)">kg</th><th>Classe</th><th title="Fragile : rien dessus">Fr.</th><th title="Non gerbable : le colis reste debout">NG</th><th title="Munition">Mun.</th><th title="Priorité">Prio.</th><th title="Destination">Dest.</th><th>DAT</th><th>Palette</th><th></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -105,6 +123,7 @@
 
   <!-- ===================== Centre : vue 3D ===================== -->
   <section class="centre" id="centre">
+    <div class="onglets onglets-avions" id="onglets-avions" hidden></div>
     <div class="onglets" id="onglets">
       <button class="onglet actif" data-palette="ensemble">Vue d'ensemble</button>
     </div>
@@ -150,7 +169,7 @@
     <div class="separateur horizontal" data-cible="colis-info" title="Glisser pour redimensionner (double-clic : taille d'origine)"></div>
 
     <section class="carte" id="palette-info">
-      <h2>Palette</h2>
+      <h2 id="titre-palette-info">Palette</h2>
       <div id="contenu-palette"><p class="vide">Sélectionnez une palette dans les onglets.</p></div>
     </section>
 
@@ -210,7 +229,9 @@
       <fieldset>
         <legend>Calcul · cellule 2 du notebook</legend>
         <label title="temps_limite du notebook : budget commun de la VND. Chaque phase de recherche peut utiliser tout ce budget ; l'heuristique, le recentrage, le tassement et les contrôles n'en ont pas besoin. Le temps total est donc plus long que ce budget.">Budget de calcul (s) <small>temps_limite</small><input type="number" data-param="temps_limite" step="any" min="1" max="7200"></label>
-        <label class="case" title="regrouper_par_DAT : un DAT sans conflit reste sur une palette ; un DAT contenant des classes incompatibles est divisé en sous-groupes compatibles. Le moteur rapide de l'application ne l'applique pas."><input type="checkbox" data-param="regrouper_par_dat"> Regrouper les colis d'un même DAT <small>regrouper_par_DAT</small></label>
+        <label class="case" title="regrouper_par_destination : cochée, une palette ne porte qu'une seule destination (règle stricte)."><input type="checkbox" data-param="regrouper_par_destination"> Une seule destination par palette <small>regrouper_par_destination</small></label>
+        <label class="case" title="regrouper_par_priorite : favoriser les mêmes priorités sur une palette (préférence, après le nombre de palettes)."><input type="checkbox" data-param="regrouper_par_priorite"> Regrouper par priorité <small>regrouper_par_priorite</small></label>
+        <label class="case" title="regrouper_par_DAT : favoriser les colis d'un même DAT sur une palette, après les priorités. Un DAT peut être partagé entre deux palettes ou deux avions si les priorités l'exigent."><input type="checkbox" data-param="regrouper_par_dat"> Regrouper par DAT <small>regrouper_par_DAT</small></label>
         <label title="support_minimal du notebook : fraction minimale de la base d'un colis qui doit reposer sur quelque chose (80 %)">Support minimal de la base (%) <small>support_minimal</small><input type="number" data-param="support_minimal" data-pourcent="1" step="any" min="10" max="100"></label>
         <label title="marge_hauteur du notebook, cinquième essai de l'heuristique seulement : écart maximal de base au-dessus de la base minimale admissible (0 interdit tout écart)">Marge de hauteur du 5e essai (cm) <small>marge_hauteur</small><input type="number" data-param="marge_hauteur" step="any" min="0"></label>
         <p class="aide">La méthode d'optimisation est celle du notebook, exécutée à la lettre (heuristique à six essais, VND, recentrage, tassement 3D).</p>
@@ -263,7 +284,7 @@
         <p class="aide">Désactivées par défaut : le notebook ne les connaît pas, et le résultat s'écarte alors du sien.</p>
         <button type="button" class="secondaire petit" id="btn-regles-projet" title="Couloir de 14 cm par côté, aucun colis lourd sur un colis plus léger">Appliquer les règles du projet</button>
         <label title="Espace laissé libre pour le couloir sur chacun des deux côtés ; 0 = pas de couloir. Les colis de plus grande dimension sont placés dans la zone restante.">Couloir à laisser, par côté (cm)<input type="number" data-param="reduction_couloir" step="any" min="0"></label>
-        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook CDP_7 utilise l'axe x (274 cm) : ses colis IATA touchent l'une des deux faces de largeur.">Côtés du couloir et des colis IATA
+        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook CDP_8 utilise l'axe x (274 cm) : ses colis IATA touchent l'une des deux faces de largeur.">Côtés du couloir et des colis IATA
           <select data-param="axe_cotes"><option value="x">Axe x, 274 cm (notebook)</option><option value="y">Axe y, 224 cm</option></select></label>
         <p class="aide" id="aide-largeur-utile"></p>
         <label title="1,0 = un colis ne peut être posé que sur des colis au moins aussi lourds que lui ; 0 = pas de règle">Facteur masse dessus / dessous<input type="number" data-param="facteur_masse" step="any" min="0"></label>
@@ -288,15 +309,35 @@
   </form>
 </dialog>
 
-<!-- ===================== Résumé d'un import Excel ===================== -->
+<!-- ===================== Import : liste des colis modifiable avant validation ===================== -->
 <dialog id="dlg-import">
-  <h2>Manifeste importé</h2>
+  <h2 id="titre-import">Cargo list importée</h2>
   <div id="contenu-import"></div>
+  <div class="table-defilante table-import"><table id="table-import"><thead></thead><tbody></tbody></table></div>
+  <p class="erreur" id="erreur-import" hidden></p>
   <div class="boutons-dialogue">
+    <span class="aide" id="compte-import"></span>
     <span class="espace"></span>
     <button type="button" class="secondaire" id="btn-import-annuler">Annuler</button>
+    <button type="button" class="secondaire" id="btn-import-direct" title="Ajoute ces colis à la liste et les place là où ils tiennent dans le chargement déjà calculé, sans refaire l'optimisation">Placer sans recalcul</button>
     <button type="button" class="secondaire" id="btn-import-ajouter">Ajouter à la liste</button>
     <button type="button" class="primaire" id="btn-import-remplacer">Remplacer la liste</button>
+  </div>
+</dialog>
+
+<!-- ===================== Avions : estimation et caractéristiques de chacun ===================== -->
+<dialog id="dlg-avions">
+  <h2 id="titre-avions">Avions</h2>
+  <p id="estimation-avions" class="estimation"></p>
+  <div class="ligne-nb-avions" id="ligne-nb-avions">
+    <label>Nombre d'avions<input type="number" id="nb-avions" min="1" max="12" step="1" value="1"></label>
+    <p class="aide">L'avion 1 emporte d'abord les colis AOG, puis Immédiat, Urgent et Routine ; le suivant prend le reste. Les caractéristiques par défaut sont celles des paramètres.</p>
+  </div>
+  <div id="liste-avions" class="liste-avions"></div>
+  <div class="boutons-dialogue">
+    <span class="espace"></span>
+    <button type="button" class="secondaire" id="btn-avions-annuler">Annuler</button>
+    <button type="button" class="primaire" id="btn-avions-ok">▶ Lancer le calcul</button>
   </div>
 </dialog>
 

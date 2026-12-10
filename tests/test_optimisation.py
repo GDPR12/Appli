@@ -127,14 +127,15 @@ def test_aucun_colis_ne_deborde_dans_le_couloir(axe, largeur, longueur):
 
 
 def test_le_couloir_reduit_la_zone_utile():
-    """215 x 215 cm tient sur les 224 cm du plateau (sans couloir) mais pas sur les 196 cm utiles (axe y) : BIPAL."""
-    lot = [Colis("large", 215, 215, 50, 100)]
+    """215 x 215 cm tient sur les 224 cm du plateau (sans couloir) mais pas sur les 196 cm utiles (axe y) : BIPAL. Colis
+    non gerbables : couchés, ils tiendraient sur une palette simple."""
+    lot = [Colis("large", 215, 215, 50, 100, non_gerbable=True)]
     r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="y"))
     assert r.palettes[0].type.code == "10K" and r.palettes[0].type.longueur == 224 and not r.non_places
     r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="y", reduction_couloir=14))
     assert not r.non_places and r.palettes[0].type.code == "BIPAL"
     # même chose sur x : 250 x 100 passe sur 274 cm, pas sur 246 cm
-    lot = [Colis("large", 250, 100, 50, 100)]
+    lot = [Colis("large", 250, 100, 50, 100, non_gerbable=True)]
     r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="x"))
     assert r.palettes[0].type.code == "10K"
     r = optimiser(lot, Parametres(moteur="heuristique", temps_limite=0.3, axe_cotes="x", reduction_couloir=14))

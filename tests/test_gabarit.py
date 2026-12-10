@@ -14,9 +14,10 @@ SOUTE_FERMEE = [1, 2, 3, 4, 5, 6, 7]                  # seule la rampe est dispo
 
 
 def lot(n=14):
-    """Colis de hauteurs variées : certains dépassent 69 cm et ne peuvent donc pas tenir à l'avant de la palette 8."""
+    """Colis de hauteurs variées : certains dépassent 69 cm et ne peuvent donc pas tenir à l'avant de la palette 8. Ils sont
+    non gerbables (restent debout) pour que la hauteur saisie soit celle de la palette."""
     hauteurs = [30, 45, 60, 75, 100, 40]
-    return [Colis(f"g{i}", 70 - 10 * (i % 3), 40, hauteurs[i % len(hauteurs)], 40) for i in range(n)]
+    return [Colis(f"g{i}", 70 - 10 * (i % 3), 40, hauteurs[i % len(hauteurs)], 40, non_gerbable=True) for i in range(n)]
 
 
 def erreurs(res, code=None):

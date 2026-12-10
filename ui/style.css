@@ -215,20 +215,22 @@ body.redimensionnement canvas { pointer-events: none; }
 #table-colis input.edit:focus, #table-colis select.edit:focus { border-color: var(--primaire); background: #fff; outline: 2px solid #bfd3f2; }
 #table-colis input.edit.invalide, #table-colis select.edit.invalide { border-color: var(--danger); background: #fdf2f2; }
 #table-colis input[type=number].edit { text-align: right; -moz-appearance: textfield; }
-#table-colis { table-layout: fixed; min-width: 620px; }
+#table-colis { table-layout: fixed; min-width: 860px; }
 #table-colis th:nth-child(1), #table-colis td.c-num { width: 92px; }
 #table-colis th:nth-child(2), #table-colis td.c-qte { width: 42px; }
 #table-colis th:nth-child(3), #table-colis th:nth-child(4), #table-colis th:nth-child(5), #table-colis td.c-nb { width: 52px; }
 #table-colis th:nth-child(6) { width: 56px; }
 #table-colis td.c-classe, #table-colis th:nth-child(7) { width: 78px; }
-#table-colis th:nth-child(8), #table-colis td.c-fragile { width: 34px; }
-#table-colis td.c-dat, #table-colis th:nth-child(9) { width: 118px; }
-#table-colis td.c-palette, #table-colis th:nth-child(10) { width: 56px; }
-#table-colis td.actions-ligne, #table-colis th:nth-child(11) { width: 50px; }
+#table-colis th:nth-child(8), #table-colis th:nth-child(9), #table-colis th:nth-child(10), #table-colis td.c-case { width: 34px; }
+#table-colis th:nth-child(11), #table-colis td.c-prio { width: 62px; }
+#table-colis th:nth-child(12), #table-colis td.c-dest { width: 64px; }
+#table-colis td.c-dat, #table-colis th:nth-child(13) { width: 118px; }
+#table-colis td.c-palette, #table-colis th:nth-child(14) { width: 64px; }
+#table-colis td.actions-ligne, #table-colis th:nth-child(15) { width: 50px; }
 #table-colis td.c-num .edit { font-weight: 600; width: calc(100% - 16px); }
 #table-colis td.c-dat .edit { overflow: hidden; text-overflow: ellipsis; }
-#table-colis td.c-fragile { text-align: center; }
-#table-colis td.c-fragile input { width: auto; }
+#table-colis td.c-case, #table-import td.c-case { text-align: center; }
+#table-colis td.c-case input, #table-import td.c-case input { width: auto; }
 #table-colis td.c-palette { white-space: nowrap; font-size: 11px; color: var(--texte-doux); }
 #table-colis td .puce { vertical-align: middle; margin-right: 0; }
 .alerte { color: var(--alerte); font-weight: 600; }
@@ -316,3 +318,64 @@ svg.plan-soute .gabarit-vide { fill: rgba(220, 38, 38, .35); pointer-events: non
 svg.plan-soute .gabarit-bas { fill: rgba(245, 158, 11, .30); pointer-events: none; }
 .zone-gabarit { margin-top: 10px; background: #fdf3e7; border-color: #f0c98e; }
 .zone-gabarit .grille-3 { align-items: end; }
+
+/* ---- CDP_8 : caractéristiques des colis, import modifiable, avions ---- */
+.ligne-cases { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; }
+.ligne-cases label.case { margin: 0; }
+.boutons-formulaire { flex-wrap: wrap; }
+
+/* Menu « Importer… » */
+.menu-import { position: relative; }
+.menu-import .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 300px; background: #fff; border: 1px solid var(--bordure); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 4px; display: flex; flex-direction: column; }
+.menu-import .menu button { border: none; text-align: left; padding: 8px 10px; color: var(--texte); background: #fff; display: flex; flex-direction: column; gap: 2px; }
+.menu-import .menu button:hover, .menu-import .menu button:focus-visible { background: #eef3fb; }
+.menu-import .menu small { color: var(--texte-doux); font-size: 11px; }
+
+/* Onglets des avions, au-dessus de ceux des palettes */
+.onglets-avions { background: #14213d; padding-top: 6px; border-bottom: none; }
+.onglets-avions .onglet { color: #cbd5e1; }
+.onglets-avions .onglet:hover { color: #fff; background: rgba(255,255,255,.08); }
+.onglets-avions .onglet.actif { background: #fff; color: var(--texte); border-color: #fff; }
+.onglets-avions .onglet .danger { color: #f87171; }
+.onglets-avions .onglet.actif .danger { color: var(--danger); }
+
+/* Contenu de la palette sélectionnée (colonne de droite) */
+.titre-contenu { font-size: 12px; margin: 10px 0 4px; color: var(--texte-doux); font-weight: 600; }
+.contenu-palette { max-height: 320px; }
+#table-contenu-palette td { padding: 3px 5px; font-size: 11px; }
+#table-contenu-palette th { padding: 4px 5px; font-size: 11px; }
+#table-contenu-palette td small { color: var(--danger); font-weight: 600; }
+#table-contenu-palette td.nb { text-align: right; }
+#table-contenu-palette tbody tr { cursor: pointer; }
+#table-contenu-palette tbody tr:hover { background: #f5f8fd; }
+#table-contenu-palette tbody tr.selectionnee { background: #e3edfb; }
+
+/* Boîte de dialogue d'import : tous les colis modifiables */
+dialog#dlg-import { max-width: 1400px; width: 96vw; }
+.table-import { max-height: 52vh; }
+#table-import { min-width: 1250px; }
+#table-import td { padding: 2px 3px; }
+#table-import input.edit, #table-import select.edit { width: 100%; min-width: 0; padding: 3px 4px; font-size: 12px; border: 1px solid transparent; border-radius: 4px; background: transparent; }
+#table-import input.edit:hover, #table-import select.edit:hover, #table-import input.edit:focus, #table-import select.edit:focus { border-color: var(--bordure); background: #fff; }
+#table-import input.edit.invalide { border-color: var(--danger); background: #fdf2f2; }
+#table-import input.nb { text-align: right; width: 64px; }
+#table-import select[data-champ=priorite] { min-width: 100px; }
+#table-import select[data-champ=classe] { min-width: 78px; }
+#table-import td.c-num input { width: 92px; font-weight: 600; }
+#table-import td.c-dat input { width: 130px; }
+#table-import td.c-commentaire input { width: 220px; }
+.pour-tous { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 12px; color: var(--texte-doux); }
+.pour-tous label { margin: 0; flex-direction: row; align-items: center; gap: 6px; }
+.pour-tous select, .pour-tous input { width: 130px; }
+
+/* Boîte de dialogue des avions */
+dialog#dlg-avions { max-width: 1100px; }
+.estimation { background: #f3f7fc; border: 1px solid #c9d8ee; border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; line-height: 1.5; }
+.ligne-nb-avions { display: flex; gap: 14px; align-items: center; }
+.ligne-nb-avions label { width: 140px; margin: 0; }
+.liste-avions { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.carte-avion { border: 1px solid var(--bordure); border-radius: 8px; padding: 8px 12px; }
+.carte-avion h3 { margin: 0 0 4px; font-size: 14px; }
+.grille-reglages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.grille-reglages.gabarit { grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); background: #fdf3e7; border-radius: 6px; padding: 6px 8px 0; margin-top: 4px; }
+@media (max-width: 900px) { .grille-reglages, .grille-reglages.gabarit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

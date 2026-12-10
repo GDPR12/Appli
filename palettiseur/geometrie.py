@@ -10,12 +10,37 @@ TOL_VISIBLE = 1e-5  # cm : tolérance des projections et des dépassements pour 
 
 
 def orientations(colis: Colis) -> list[tuple[float, float, float]]:
-    """Dimensions (dx, dy, dz) possibles d'un colis : la hauteur saisie reste verticale (le colis n'est jamais
-    couché ni retourné), seule une rotation d'un quart de tour autour de la verticale est permise.
-    Les doublons (base carrée) sont supprimés en gardant l'ordre.
+    """Dimensions (dx, dy, dz) possibles d'un colis, comme ``heuristique_orientations`` du notebook CDP_8 : un colis
+    non gerbable (r = 1) garde sa hauteur saisie verticale et ne tourne que d'un quart de tour autour de la verticale ;
+    un colis gerbable (r = 0) peut aussi être couché (six orientations). Le sens saisi vient en premier ; les doublons
+    (faces carrées) sont supprimés en gardant l'ordre.
     """
     l, w, h = colis.longueur, colis.largeur, colis.hauteur
-    return list(dict.fromkeys([(l, w, h), (w, l, h)]))
+    if getattr(colis, "non_gerbable", False):
+        return list(dict.fromkeys([(l, w, h), (w, l, h)]))
+    return list(dict.fromkeys([(l, w, h), (w, l, h), (l, h, w), (h, l, w), (w, h, l), (h, w, l)]))
+
+
+def fautes_munitions(boites: list[tuple], precision: float = TOL_VISIBLE) -> list[tuple[int, str]]:
+    """Munitions chargées en dernier : chacune repose sur le plateau ou sur d'autres munitions (« appui ») et aucun
+    autre colis n'est au-dessus d'elle (« dessus ») ; la colonne au-dessus d'une munition reste libre pour les
+    munitions. ``boites`` : ``(x1, y1, z1, x2, y2, z2, munition)`` ; retourne ``[(indice, motif)]``. L'accès par un côté
+    se contrôle à part, comme la visibilité des colis IATA."""
+    fautes = []
+    for i, (x1, y1, z1, x2, y2, z2, munition) in enumerate(boites):
+        if not munition:
+            continue
+        for j, (a1, b1, c1, a2, b2, c2, autre_munition) in enumerate(boites):
+            if j == i or autre_munition:
+                continue
+            if min(x2, a2) - max(x1, a1) > precision and min(y2, b2) - max(y1, b1) > precision:
+                if c1 >= z2 - precision:
+                    fautes.append((i, "dessus"))
+                    break
+                if z1 > precision and abs(c2 - z1) <= precision:
+                    fautes.append((i, "appui"))
+                    break
+    return fautes
 
 
 def recouvrement_1d(a1: float, a2: float, b1: float, b2: float) -> float:
@@ -88,7 +113,7 @@ def cotes_visibles(p: Placement, autres: list[Placement], axe: str = "y",
     """Côtés depuis lesquels le colis ``p`` reste visible : ``"gauche"`` (coordonnée minimale sur ``axe``) et/ou
     ``"droite"`` (coordonnée maximale).
 
-    Règle du notebook CDP_7 (``cotes_accessibles_iata``, sur l'axe x par défaut) : un autre colis ne masque ``p``
+    Règle du notebook CDP_8 (``cotes_accessibles_iata``, sur l'axe x par défaut) : un autre colis ne masque ``p``
     que si leurs projections se chevauchent à la fois selon l'autre axe horizontal et selon z ; il masque alors le
     côté vers lequel il dépasse de ``p`` sur l'axe des côtés. Un colis côte à côte sur l'autre axe, ou à un autre
     niveau en z, ne masque rien.

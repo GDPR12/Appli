@@ -33,6 +33,19 @@ def app():
     serveur.arreter()
 
 
+def lancer_calcul(page, avions=None, timeout=180000):
+    """« Confectionner les palettes » : estimation, boîte de dialogue des avions validée, attente de la fin du calcul
+    (ou de la proposition d'un avion supplémentaire)."""
+    page.click("#btn-optimiser")
+    page.wait_for_selector("#dlg-avions[open]", timeout=60000)
+    if avions:
+        page.fill("#nb-avions", str(avions))
+        page.dispatch_event("#nb-avions", "change")
+    page.click("#btn-avions-ok")
+    page.wait_for_function("!document.querySelector('#btn-optimiser').disabled || document.querySelector('#dlg-avions').open",
+                           timeout=timeout)
+
+
 def texte_svg(page, selecteur):
     """Texte d'un élément SVG (``inner_text`` ne les accepte pas), espaces insécables ramenés à des espaces simples."""
     return " ".join(page.locator(selecteur).first.text_content().split())
@@ -68,6 +81,9 @@ def test_parcours_complet(app):
     page.fill("#f-masse", "120")
     page.select_option("#f-classe", "3")
     assert page.locator("#f-renversable").count() == 0                         # plus de notion de renversement
+    assert page.is_checked("#f-non-gerbable") and not page.is_checked("#f-munition")   # colis IATA : non gerbable par défaut
+    assert page.input_value("#f-priorite") == "4"                                      # Routine par défaut
+    page.fill("#f-destination", "GOOY")
     page.select_option("#f-emballage", "carton")
     page.check("#f-fragile")
     page.fill("#f-commentaire", "Carburant")
@@ -75,6 +91,8 @@ def test_parcours_complet(app):
     colis = page.evaluate("window.palettiseur.etat.colis")
     assert len(colis) == 1 and colis[0]["classe"] == "3" and colis[0]["emballage"] == "carton" and colis[0]["fragile"] is True
     assert "renversable" not in colis[0]
+    assert (colis[0]["non_gerbable"], colis[0]["munition"], colis[0]["priorite"], colis[0]["destination"]) == (True, False, 4, "GOOY")
+    assert page.is_hidden("#btn-ajouter-direct")                                  # rien à compléter sans calcul
 
     # --- numéro en double refusé par la validation de l'application
     page.fill("#f-numero", colis[0]["numero"])
@@ -97,12 +115,21 @@ def test_parcours_complet(app):
 
     # --- calcul : l'avancement s'affiche pendant le calcul, qui tourne en arrière-plan
     page.click("#btn-optimiser")
+    page.wait_for_selector("#dlg-avions[open]", timeout=60000)                    # estimation sommaire, puis les avions
+    estimation = page.inner_text("#estimation-avions")
+    assert "Nombre d'avions estimé : 1" in estimation and "54 colis" in estimation
+    assert page.input_value("#nb-avions") == "1" and page.locator("#liste-avions .carte-avion").count() == 1
+    assert page.locator("#liste-avions g.emplacement").count() == 9
+    capture("avions")
+    page.click("#btn-avions-ok")
     page.wait_for_selector("#chargement:not([hidden])")
     page.wait_for_function("document.querySelector('#chargement-phase').textContent.includes('Phase')", timeout=20000)
     assert page.is_disabled("#btn-optimiser")
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
+    page.wait_for_function("!document.querySelector('#btn-optimiser').disabled", timeout=30000)
     res = page.evaluate("({n: window.palettiseur.etat.resultat.palettes.length, err: window.palettiseur.etat.resultat.verification.filter(m => m.niveau === 'erreur').length, moteur: window.palettiseur.etat.resultat.moteur, h: window.palettiseur.etat.resultat.palettes.map(p => Math.round(p.hauteur)).sort()})")
-    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # CDP_7 : 2 palettes dès l'heuristique
+    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # CDP_8 : 2 palettes dès l'heuristique
+    assert page.is_hidden("#onglets-avions")                                          # un seul avion : pas d'onglets d'avions
     assert page.is_hidden("#chargement") and page.is_enabled("#btn-optimiser") and page.is_hidden("#bilan-perime")
 
     # --- qualité des palettes (indicateurs de la visualisation du notebook) et plan de la soute
@@ -230,8 +257,9 @@ def test_parcours_complet(app):
     page.wait_for_selector("#dlg-import[open]")
     resume = page.inner_text("#contenu-import")
     assert "54" in resume and "14" in resume and "armes" in resume and "pièces de sécurité" in resume
-    assert "5725" in resume and "température est ignorée" in resume and "27" in resume and "DAT" in resume
-    assert "écraser" not in resume and "ne change pas le placement" in resume              # la matière n'est qu'une information
+    assert "5725" in resume and "27" in resume and "DAT" in resume and "cargo list modifiée" in resume
+    assert "écraser" not in resume and "Chaque case est modifiable" in resume
+    assert page.locator("#table-import tbody tr").count() == 54                    # tous les colis, modifiables avant validation
     capture("import_excel")
     page.click("#btn-import-remplacer")
     page.wait_for_function("window.palettiseur.etat.colis.length === 54")
@@ -243,8 +271,7 @@ def test_parcours_complet(app):
     # règles du projet en plus de celles du notebook : couloir de 14 cm, lourd jamais sur léger
     page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 8, reduction_couloir: 14, facteur_masse: 1}")
     page.evaluate("window.palettiseur.etat.resultat = null")           # le résultat précédent contient les mêmes numéros
-    page.click("#btn-optimiser")
-    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
+    lancer_calcul(page)
     res = page.evaluate("({err: window.palettiseur.etat.resultat.verification.filter(m => m.niveau === 'erreur').length, non: window.palettiseur.etat.resultat.non_places.length})")
     assert res == {"err": 0, "non": 0}
     page.click(".onglet[data-palette='ensemble']")
@@ -289,6 +316,9 @@ def test_import_unifie_reconnait_le_format(app, tmp_path):
     csv = tmp_path / "liste.csv"
     csv.write_bytes("numero;longueur;largeur;hauteur;masse;classe;emballage;commentaire\nA-1;80;60;50;12;;carton;Caisse à café\n".encode("cp1252"))
     page.set_input_files("#fichier-import", str(csv))
+    page.wait_for_selector("#dlg-import[open]")                                    # même boîte de dialogue modifiable
+    assert page.locator("#table-import tbody tr").count() == 1
+    page.click("#btn-import-remplacer")
     page.wait_for_function("window.palettiseur.etat.colis.length === 1")
     c = page.evaluate("window.palettiseur.etat.colis[0]")
     assert c["numero"] == "A-1" and c["emballage"] == "carton" and c["commentaire"] == "Caisse à café"
@@ -363,8 +393,7 @@ def test_liste_de_colis_modifiable_avant_le_calcul(app):
     # après un calcul, une modification marque le résultat comme périmé
     page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 1}")
     page.evaluate("window.palettiseur.etat.colis = window.palettiseur.etat.colis.slice(0, 12).map(c => ({...c, quantite: 1}))")
-    page.click("#btn-optimiser")
-    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
+    lancer_calcul(page)
     assert page.is_hidden("#bilan-perime")
     ligne(0).locator("[data-champ=masse]").fill("19")
     ligne(0).locator("[data-champ=masse]").press("Tab")
@@ -474,8 +503,7 @@ def test_plan_de_la_soute_et_emplacements_indisponibles(app):
     # calcul : la première palette va à l'emplacement 2 (le 1 est indisponible)
     page.evaluate("""window.palettiseur.etat.parametres = {...window.palettiseur.etat.parametres, temps_limite: 1};
                      window.palettiseur.etat.colis = [{numero: 'A', longueur: 200, largeur: 200, hauteur: 120, masse: 300, classe: '', quantite: 3}]""")
-    page.click("#btn-optimiser")
-    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
+    lancer_calcul(page)
     occupes = page.evaluate("window.palettiseur.etat.resultat.palettes.flatMap(p => p.emplacements)")
     assert occupes and 1 not in occupes and occupes[0] == 2
     assert page.locator("#plan-bilan g.emplacement.indisponible").count() == 1
@@ -562,8 +590,7 @@ def test_palettes_identiques_ou_aux_caracteristiques_propres(app):
     # calcul : le notebook reçoit les caractéristiques de chaque emplacement
     page.evaluate("""window.palettiseur.etat.parametres.temps_limite = 1;
                      window.palettiseur.etat.colis = [{numero: 'A', longueur: 100, largeur: 100, hauteur: 100, masse: 400, classe: '', quantite: 12}]""")
-    page.click("#btn-optimiser")
-    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=60000)
+    lancer_calcul(page)
     palettes = page.evaluate("window.palettiseur.etat.resultat.palettes.map(p => [p.emplacements[0], p.masse, p.masse_max])")
     plan_calcul = page.evaluate("window.palettiseur.etat.resultat.bilan.plan_soute.map(e => [e.numero, e.masse_max, e.modifie])")
     assert len(palettes) >= 2 and all(masse <= maxi + 1e-6 for _, masse, maxi in palettes)     # 4,8 t : plus d'une palette
@@ -599,8 +626,7 @@ def test_gabarit_de_la_palette_8(app):
     page.click("[data-param=gabarit_actif]")
     page.wait_for_function("document.querySelectorAll('#plan-parametres rect.gabarit-vide').length === 1")
     page.click("#btn-params-ok")
-    page.click("#btn-optimiser")
-    page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
+    lancer_calcul(page)
     res = page.evaluate("window.palettiseur.etat.resultat")
     assert res["palettes"][0]["emplacements"] == [8] and res["palettes"][0]["gabarit"] == {"vide": 32, "zone_basse": 90, "hauteur": 69}
     assert [m for m in res["verification"] if m["niveau"] == "erreur"] == []
@@ -613,3 +639,123 @@ def test_gabarit_de_la_palette_8(app):
     assert "Gabarit" in page.inner_text("#contenu-palette") and "32 cm" in page.inner_text("#contenu-palette")
     capturer(page, "gabarit_palette_8")
     assert erreurs_js == []
+
+
+def test_cargo_list_brute_modifiable_a_l_import(app, tmp_path):
+    """Menu « Importer… » : une cargo list brute est convertie, puis chaque colis se corrige dans la boîte de dialogue."""
+    openpyxl = pytest.importorskip("openpyxl")
+    page, serveur = app
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.evaluate("localStorage.clear(); window.palettiseur.etat.colis = []")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['ATR #', 'Departure', 'Arrival', 'Quantity', 'Outer Packing', 'Description of Contents', 'Weight (Kg)',
+               'Length (cm)', 'Width (cm)', 'Height (cm)', 'Cargo Nat Ref 1', 'Cargo Nat Ref 2', 'Sensitive Item',
+               'Beneficiary', 'Credit Code'])
+    ws.append(['FRA 1', 'LFOJ', 'GOOY', 2, 'Box, Wood', 'PIECES DETACHEES', 20, 60, 40, 30, 'DAT1', 'SN0001', 'N', 'X', 'Y'])
+    ws.append(['FRA 1', 'LFOJ', 'DIAP', 1, 'Carton', 'FUSIL ARME', 15, 120, 30, 20, 'DAT2', 'SN0002', 'N', 'X', 'Y'])
+    ws.append(['FRA 1', 'LFOJ', 'DIAP', 1, 'Carton', 'CARTOUCHES', 25, 40, 30, 30, 'DAT2', 'SN0003', 'N', 'X', 'Y'])
+    chemin = tmp_path / "brute.xlsx"
+    wb.save(chemin)
+
+    page.click("#btn-importer")
+    assert page.is_visible("#menu-import")
+    assert page.locator("#menu-import [data-format]").all_inner_texts()[0].startswith("Cargo list modifiée")
+    with page.expect_file_chooser() as choix:
+        page.click("#menu-import [data-format=brute]")
+    choix.value.set_files(str(chemin))
+    page.wait_for_selector("#dlg-import[open]")
+    assert "cargo list brute" in page.inner_text("#contenu-import") and page.is_hidden("#menu-import")
+    lignes = page.locator("#table-import tbody tr")
+    assert lignes.count() == 3 and "2 colis" not in page.inner_text("#compte-import")
+    assert "3 lignes, 4 colis" in page.inner_text("#compte-import")              # quantité 2 : deux colis identiques
+    assert lignes.nth(1).locator("[data-champ=classe]").input_value() == "ARME"     # mots-clés ARME / SECU
+    assert lignes.nth(0).locator("[data-champ=priorite]").input_value() == "4"      # Routine par défaut
+    page.select_option("#tous-priorite", "3")
+    page.click("#btn-tous-appliquer")
+    lignes.nth(0).locator("[data-champ=priorite]").select_option("1")
+    lignes.nth(2).locator("[data-champ=classe]").select_option("1.4S")               # munition cochée d'office
+    assert lignes.nth(2).locator("[data-champ=munition]").is_checked()
+    lignes.nth(2).locator("[data-champ=fragile]").check()
+    lignes.nth(1).locator("[data-champ=masse]").fill("-3")
+    lignes.nth(1).locator("[data-champ=masse]").press("Tab")
+    page.click("#btn-import-remplacer")
+    assert page.is_visible("#dlg-import") and page.is_visible("#erreur-import")      # valeur refusée : pas de validation
+    lignes.nth(1).locator("[data-champ=masse]").fill("16")
+    lignes.nth(1).locator("[data-champ=masse]").press("Tab")
+    capturer(page, "import_brut")
+    page.click("#btn-import-remplacer")
+    page.wait_for_function("window.palettiseur.etat.colis.length === 3")
+    colis = page.evaluate("window.palettiseur.etat.colis")
+    assert [c["priorite"] for c in colis] == [1, 3, 3] and [c["destination"] for c in colis] == ["GOOY", "DIAP", "DIAP"]
+    assert colis[0]["quantite"] == 2 and colis[1]["masse"] == 16 and colis[1]["classe"] == "ARME"
+    assert (colis[2]["classe"], colis[2]["munition"], colis[2]["non_gerbable"], colis[2]["fragile"]) == ("1.4S", True, True, True)
+    # la liste affiche les nouvelles caractéristiques, modifiables
+    ligne = page.locator("#table-colis tbody tr").nth(2)
+    assert ligne.locator("[data-champ=munition]").is_checked() and ligne.locator("[data-champ=priorite]").input_value() == "3"
+    ligne.locator("[data-champ=destination]").fill("GOOY")
+    ligne.locator("[data-champ=destination]").press("Tab")
+    assert page.evaluate("window.palettiseur.etat.colis[2].destination") == "GOOY"
+    page.evaluate("localStorage.clear()")
+
+
+def test_plusieurs_avions_et_ajout_sans_recalcul(app):
+    """Avions répartis par priorité, onglets « Avion 1 », « Avion 2 », avion supplémentaire proposé pour l'excédent,
+    contenu de la palette à droite et ajout d'un colis sans refaire le calcul."""
+    page, serveur = app
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.evaluate("localStorage.clear()")
+    erreurs_js = []
+    page.on("pageerror", lambda e: erreurs_js.append(str(e)))
+    # deux emplacements libres par avion ; six colis de 2 x 2 m, deux par palette : trois palettes
+    page.evaluate("""window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 1,
+                         emplacements_indisponibles: [1, 2, 3, 4, 5, 6, 7], gabarit_actif: false};
+        window.palettiseur.etat.colis = [1, 4, 3, 1, 4, 3].map((p, i) => ({numero: 'G' + i, longueur: 200, largeur: 200,
+            hauteur: 120, masse: 300, classe: '', quantite: 1, priorite: p, destination: 'GOOY'}))""")
+    lancer_calcul(page, avions=2)
+    avions = page.evaluate("""window.palettiseur.etat.avions.map(a => ({nom: a.nom, pal: a.palettes.length,
+        prios: a.palettes.flatMap(p => p.placements.map(q => q.colis.priorite)).sort(),
+        err: a.verification.filter(m => m.niveau === 'erreur').length}))""")
+    assert [a["nom"] for a in avions] == ["Avion 1", "Avion 2"] and all(a["err"] == 0 for a in avions)
+    assert avions[0]["prios"] == [1, 1, 3, 3] and avions[1]["prios"] == [4, 4]          # AOG et urgent dans l'avion 1
+    assert page.is_visible("#onglets-avions") and page.locator("#onglets-avions .onglet-avion").count() == 2
+    page.click("#onglets-avions .onglet-avion[data-avion='1']")
+    assert page.evaluate("window.palettiseur.etat.avionCourant") == 1
+    page.click("#onglets .onglet[data-palette='1']")
+    assert page.locator("#table-contenu-palette tbody tr").count() == 2                 # contenu de la palette, à droite
+    assert "Rout." in page.inner_text("#table-contenu-palette") and "Avion 2" in page.text_content("#titre-palette-info")
+    page.locator("#table-contenu-palette tbody tr").nth(0).click()
+    assert page.evaluate("window.palettiseur.etat.selection.palette") == 1
+    assert "Avion 2" in page.inner_text("#contenu-colis")
+    # un clic dans la liste sur un colis de l'avion 1 bascule sur cet avion
+    page.locator("#table-colis tbody tr").nth(0).locator("td.c-palette").click()
+    assert page.evaluate("window.palettiseur.etat.avionCourant") == 0
+    assert "A1·P" in page.inner_text("#table-colis tbody tr >> nth=0") and "A2·P" in page.inner_text("#table-colis tbody tr >> nth=1")
+    capturer(page, "plusieurs_avions")
+
+    # ajout sans recalcul : le petit colis va sur une palette existante, le calcul n'est pas refait
+    avant = page.evaluate("window.palettiseur.etat.avions.map(a => a.palettes.map(p => p.placements.length))")
+    page.fill("#f-numero", "N-1"); page.fill("#f-longueur", "30"); page.fill("#f-largeur", "20"); page.fill("#f-hauteur", "20")
+    page.fill("#f-masse", "5"); page.fill("#f-destination", "GOOY")
+    page.click("#btn-ajouter-direct")
+    page.wait_for_function("window.palettiseur.etat.indexColis['N-1'] !== undefined", timeout=30000)
+    apres = page.evaluate("window.palettiseur.etat.avions.map(a => a.palettes.map(p => p.placements.length))")
+    assert sum(map(sum, apres)) == sum(map(sum, avant)) + 1 and [len(a) for a in apres] == [len(a) for a in avant]
+    assert page.evaluate("window.palettiseur.etat.colis.length") == 7 and page.is_hidden("#bilan-perime")
+
+    # un seul avion pour trois palettes : l'excédent fait proposer un avion de plus, aux caractéristiques de base
+    page.evaluate("window.palettiseur.etat.colis = window.palettiseur.etat.colis.slice(0, 6)")
+    lancer_calcul(page, avions=1)
+    page.wait_for_selector("#dlg-avions[open]")
+    assert page.inner_text("#titre-avions") == "Avion supplémentaire"
+    assert "n'ont pas trouvé de place" in page.inner_text("#estimation-avions")
+    assert page.locator("#liste-avions .carte-avion h3").inner_text() == "Avion 2"
+    page.click("#btn-avions-ok")
+    page.wait_for_function("window.palettiseur.etat.avions.length === 2 && !document.querySelector('#btn-optimiser').disabled",
+                           timeout=120000)
+    avions = page.evaluate("window.palettiseur.etat.avions.map(a => [a.palettes.length, a.non_places.length])")
+    assert sum(p for p, _ in avions) == 3 and all(n == 0 for _, n in avions)
+    assert erreurs_js == []
+    page.evaluate("localStorage.clear()")

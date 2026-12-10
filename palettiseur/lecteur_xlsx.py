@@ -1,4 +1,4 @@
-"""Lecteur minimal de classeurs Excel (.xlsx), sans dépendance extérieure.
+"""Lecteur minimal de classeurs Excel (.xlsx) et OpenDocument (.ods), sans dépendance extérieure.
 
 Un fichier .xlsx est une archive zip de fichiers XML. On y lit la liste des feuilles, les chaînes partagées et les
 cellules de chaque feuille. Seules les valeurs sont lues (texte, nombres, booléens) : pas de formules évaluées, de
@@ -144,14 +144,87 @@ def _lignes(archive: zipfile.ZipFile, chemin: str, chaines: list[str]) -> list[l
     return [[lignes.get(n, {}).get(k) for k in range(largeur)] for n in range(1, max(lignes) + 1)]
 
 
+NS_TABLE = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+NS_TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+NS_OFFICE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+REPETITIONS_MAX = 1000          # cellules ou lignes vides répétées (une feuille ODS en déclare souvent des milliers)
+
+
+def _texte_ods(cellule: ET.Element) -> str:
+    """Texte d'une cellule ODS : ses paragraphes, espaces (<text:s/>) et tabulations compris."""
+    paragraphes = []
+    for p in cellule.findall(_q(NS_TEXT, "p")):
+        morceaux = [p.text or ""]
+        for enfant in p.iter():
+            if enfant is p:
+                continue
+            if enfant.tag == _q(NS_TEXT, "s"):
+                morceaux.append(" " * int(enfant.get(_q(NS_TEXT, "c"), "1")))
+            elif enfant.tag == _q(NS_TEXT, "tab"):
+                morceaux.append("\t")
+            elif enfant.text:
+                morceaux.append(enfant.text)
+            if enfant.tail:
+                morceaux.append(enfant.tail)
+        paragraphes.append("".join(morceaux))
+    return "\n".join(paragraphes)
+
+
+def _valeur_ods(cellule: ET.Element):
+    type_ = cellule.get(_q(NS_OFFICE, "value-type"))
+    if type_ in ("float", "percentage", "currency"):
+        try:
+            return _nombre(cellule.get(_q(NS_OFFICE, "value"), ""))
+        except ValueError:
+            return _texte_ods(cellule)
+    if type_ == "boolean":
+        return cellule.get(_q(NS_OFFICE, "boolean-value"), "") == "true"
+    texte = _texte_ods(cellule)
+    return texte if texte or type_ else None
+
+
+def _lire_ods(archive: zipfile.ZipFile) -> dict[str, list[list]]:
+    """Feuilles d'un classeur OpenDocument (.ods, LibreOffice) : même forme que pour un .xlsx."""
+    racine = _xml(archive, "content.xml")
+    feuilles = {}
+    for table in racine.iter(_q(NS_TABLE, "table")):
+        lignes: list[list] = []
+        for ligne in table.iter(_q(NS_TABLE, "table-row")):
+            valeurs: list = []
+            for cellule in ligne:
+                if cellule.tag not in (_q(NS_TABLE, "table-cell"), _q(NS_TABLE, "covered-table-cell")):
+                    continue
+                n = int(cellule.get(_q(NS_TABLE, "number-columns-repeated"), "1"))
+                valeur = _valeur_ods(cellule)
+                valeurs.extend([valeur] * (n if valeur is not None else min(n, REPETITIONS_MAX)))
+            while valeurs and valeurs[-1] is None:
+                valeurs.pop()
+            repetitions = int(ligne.get(_q(NS_TABLE, "number-rows-repeated"), "1"))
+            lignes.extend([list(valeurs) for _ in range(repetitions if valeurs else min(repetitions, REPETITIONS_MAX))])
+            if len(lignes) > LIGNES_MAX:
+                raise ErreurXlsx(f"plus de {LIGNES_MAX} lignes : fichier non pris en charge")
+        while lignes and not lignes[-1]:
+            lignes.pop()
+        largeur = max((len(l) for l in lignes), default=0)
+        feuilles[table.get(_q(NS_TABLE, "name"), f"Feuille{len(feuilles) + 1}")] = \
+            [l + [None] * (largeur - len(l)) for l in lignes]
+    if not feuilles:
+        raise ErreurXlsx("aucune feuille dans ce classeur")
+    return feuilles
+
+
 def lire_classeur(contenu: bytes) -> dict[str, list[list]]:
-    """Toutes les feuilles du classeur : ``{nom: lignes}``, chaque ligne étant une liste de valeurs (None si vide)."""
+    """Toutes les feuilles du classeur (.xlsx ou .ods) : ``{nom: lignes}``, chaque ligne étant une liste de valeurs
+    (None si vide)."""
     if len(contenu) > TAILLE_MAX_ARCHIVE:
         raise ErreurXlsx("fichier trop volumineux")
     try:
         archive = zipfile.ZipFile(io.BytesIO(contenu))
     except zipfile.BadZipFile:
-        raise ErreurXlsx("ce fichier n'est pas un classeur Excel .xlsx (enregistrez-le au format .xlsx)") from None
+        raise ErreurXlsx("ce fichier n'est pas un classeur Excel .xlsx ni un classeur .ods "
+                         "(enregistrez-le au format .xlsx)") from None
     with archive:
+        if "content.xml" in archive.namelist() and "xl/workbook.xml" not in archive.namelist():
+            return _lire_ods(archive)
         chaines = _chaines_partagees(archive)
         return {nom: _lignes(archive, chemin, chaines) for nom, chemin in _feuilles(archive)}

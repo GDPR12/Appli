@@ -1,4 +1,4 @@
-"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_7``.
+"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_8``.
 
 Méthode d'optimisation
 ----------------------
@@ -42,7 +42,7 @@ from time import perf_counter
 from typing import Iterable
 
 from .avion import attribuer_emplacements
-from .geometrie import TOL_VISIBLE, orientations, plafond_charge, tient_dans
+from .geometrie import TOL_VISIBLE, fautes_munitions, orientations, plafond_charge, tient_dans
 from .iata import ReglesSeparation, classe as classe_de, regles as regles_par_defaut
 from .modeles import Colis, Etape, Palette, Parametres, Placement, Resultat, TypePalette
 
@@ -62,7 +62,8 @@ class _Boite:
         self.dx, self.dy, self.dz = dx, dy, dz
         self.orientation = orientation
         self.iata = classe_de(colis.classe).iata            # vraie classe IATA : posée contre un bord
-        self.visible = classe_de(colis.classe).visible       # IATA, arme ou pièce de sécurité : visible depuis un côté
+        # IATA, arme, pièce de sécurité ou munition : accessible depuis un côté
+        self.visible = classe_de(colis.classe).visible or colis.munition
         self.placer(x1, y1, z1)
 
     def placer(self, x: float, y: float, z: float | None = None) -> None:
@@ -193,13 +194,27 @@ def _iata_ok(boites: list[_Boite], params: Parametres, t: TypePalette, nouveau: 
     for b in tous:
         if b.visible and not _cotes_visibles(b, tous, t.axe_cotes):
             return False
+    if any(b.colis.munition for b in tous):
+        return not fautes_munitions([(b.x1, b.y1, b.z1, b.x2, b.y2, b.z2, b.colis.munition) for b in tous], TOL)
     return True
+
+
+def _destination_refusee(ch: _Chargement, colis: Colis, params: Parametres) -> bool:
+    """Une seule destination par palette quand ``regrouper_par_destination`` est activé (contrainte de CDP_8)."""
+    return params.regrouper_par_destination and any(b.colis.destination != colis.destination for b in ch.boites)
+
+
+def _tripal_occupee(ch: _Chargement) -> bool:
+    """Une TRIPAL ne porte que l'objet qui l'exige : rien d'autre ne s'y ajoute."""
+    return ch.type.code == "TRIPAL" and bool(ch.boites)
 
 
 def _charge_valide(ch: _Chargement, params: Parametres, regles: ReglesSeparation) -> bool:
     """Contrôle indépendant d'une palette : masse, volume, chevauchement, support, règles IATA."""
     t, bs = ch.type, ch.boites
-    if ch.masse > t.masse_max + TOL:
+    if ch.masse > t.masse_max + TOL or (t.code == "TRIPAL" and len(bs) > 1):
+        return False
+    if params.regrouper_par_destination and len({b.colis.destination for b in bs}) > 1:
         return False
     for b in bs:
         if not _dans_palette(b, t):
@@ -235,7 +250,7 @@ def _position_valide(ch: _Chargement, colis: Colis, x: float, y: float, z: float
                 return False        # o reposerait sur ce colis (porte-à-faux) : trop lourd, fragile
     if z > TOL and aire < params.support_minimal * dx * dy - TOL:
         return False
-    if classe_de(colis.classe).visible or any(o.visible for o in ch.boites):
+    if classe_de(colis.classe).visible or colis.munition or any(o.visible for o in ch.boites):
         return _iata_ok(ch.boites, params, t, _Boite(colis, x, y, z, dx, dy, dz))
     return True
 
@@ -340,12 +355,13 @@ def _meilleure_position(ch: _Chargement, colis: Colis, orients: list[tuple[float
     L, W, H = t.largeur, t.longueur, t.hauteur_max
     bs = ch.boites
     m = colis.masse
-    if ch.masse + m > t.masse_max + TOL or not _classes_compatibles(ch, colis, regles):
+    if ch.masse + m > t.masse_max + TOL or not _classes_compatibles(ch, colis, regles) or _tripal_occupee(ch) \
+            or _destination_refusee(ch, colis, params):
         return None
     jeu, support_min = params.jeu_contact, params.support_minimal
     axe_x = t.axe_cotes == "x"
     iata = classe_de(colis.classe).iata
-    visible = classe_de(colis.classe).visible
+    visible = classe_de(colis.classe).visible or colis.munition
     controle_iata = visible or any(b.visible for b in bs)
     plafond_colis = plafond_charge(colis, params)        # charge admissible sur le colis qu'on pose
     donnees = [(b.x1, b.x2, b.y1, b.y2, b.z1, b.z2, b.colis.masse, plafond_charge(b.colis, params)) for b in bs]
@@ -542,7 +558,8 @@ def _ordre_placement(a_placer: list[tuple[Colis, TypePalette]], params: Parametr
         else:                            # "densite"
             k = (-(c.masse / face(c)) * bruit, -c.volume)
         dangereux, incompatibilites = priorite_iata(c)
-        return (-t.positions, -dangereux, -incompatibilites) + k + (rang[id(c)],)
+        # Les munitions viennent ensuite : leur place au sol, contre un côté, est réservée avant les autres colis.
+        return (-t.positions, -dangereux, -incompatibilites, -int(c.munition)) + k + (rang[id(c)],)
 
     return sorted(a_placer, key=cle)
 
@@ -695,7 +712,8 @@ def _placer_dans(dest: _Chargement, colis: Colis, params: Parametres, regles: Re
     IATA sont contrôlés ; un colis IATA n'est posé que contre un bord.
     """
     t = dest.type
-    if dest.masse + colis.masse > t.masse_max + TOL or not _classes_compatibles(dest, colis, regles):
+    if dest.masse + colis.masse > t.masse_max + TOL or not _classes_compatibles(dest, colis, regles) \
+            or _tripal_occupee(dest) or _destination_refusee(dest, colis, params):
         return None
     iata = classe_de(colis.classe).iata
     visible = classe_de(colis.classe).visible
@@ -1119,7 +1137,7 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
               regles: ReglesSeparation | None = None, progression=None) -> Resultat:
     """Confectionne les palettes.
 
-    Méthode du notebook CDP_7 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
+    Méthode du notebook CDP_8 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
     lettre, avec les règles optionnelles de l'application. Le moteur de relais de l'application ne la remplace que
     quand le notebook ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le
     signale.
@@ -1172,7 +1190,7 @@ def _resume_statistiques(stats: dict) -> str:
 
 def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, note: str = "",
                         progression=None) -> Resultat:
-    """Pipeline de CDP_7 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, vérification des
+    """Pipeline de CDP_8 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, vérification des
     appuis. ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
     sortie = nb.executer(max(0.2, params.temps_limite), progression=progression)
     res, etapes_nb, temps, controles = sortie["resultat"], sortie["etapes"], sortie["temps"], sortie["controles"]

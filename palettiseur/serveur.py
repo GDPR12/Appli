@@ -108,11 +108,17 @@ class Gestionnaire(BaseHTTPRequestHandler):
                 resultat = api.lancer_optimisation(corps.get("colis", []), corps.get("parametres"))
                 return self._json(resultat)
             if chemin == "/api/optimiser_demarrer":
-                return self._json(api.demarrer_optimisation(corps.get("colis", []), corps.get("parametres")))
+                return self._json(api.demarrer_optimisation(corps.get("colis", []), corps.get("parametres"),
+                                                            corps.get("avions")))
+            if chemin == "/api/estimer_avions":
+                return self._json(api.estimer_avions(corps.get("colis", []), corps.get("parametres")))
+            if chemin == "/api/ajouter_colis":
+                return self._json(api.ajouter_colis(corps.get("avions", []), corps.get("colis", [])))
             if chemin == "/api/importer":
                 return self._json(api.importer_texte(corps.get("texte", "")))
             if chemin == "/api/importer_cargo":
-                return self._json(api.importer_cargo(corps.get("nom", ""), corps.get("contenu", "")))
+                return self._json(api.importer_cargo(corps.get("nom", ""), corps.get("contenu", ""),
+                                                     corps.get("format", "auto")))
             if chemin == "/api/exporter":
                 return self._json(self._exporter(corps))
             return self._json({"erreur": "route inconnue"}, 404)
