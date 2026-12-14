@@ -789,3 +789,106 @@ def test_memo_separation_iata_et_codes_oaci(app):
     capturer(page, "memo_oaci", page.locator("#dlg-memo"))
     page.click("#btn-memo-fermer")
     assert page.is_hidden("#dlg-memo") and page.locator("#liste-oaci option").count() == 47
+
+
+def ajouter_au_formulaire(page, numero, longueur, largeur, hauteur, masse):
+    """Saisit un colis dans le formulaire et le valide avec la touche Entrée."""
+    page.fill("#f-numero", numero)
+    for champ, valeur in (("longueur", longueur), ("largeur", largeur), ("hauteur", hauteur), ("masse", masse)):
+        page.fill(f"#f-{champ}", str(valeur))
+    page.press("#f-masse", "Enter")
+
+
+def test_liste_surbrillance_et_colis_non_places(app):
+    """Clic dans la liste : surbrillance du colis en 3D. Colis ajoutés après le calcul : en bas de la liste, sous une
+    ligne de séparation, avec trois choix (refaire le calcul, placer sans recalcul, optimiser sans toucher aux palettes
+    calculées). Plan de la soute : rangée de palettes centrée sur l'axe du fuselage."""
+    page, serveur = app
+    page.set_viewport_size({"width": 1480, "height": 1100})
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.evaluate("localStorage.clear()")
+    erreurs_js = []
+    page.on("pageerror", lambda e: erreurs_js.append(str(e)))
+    page.evaluate("""window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 1,
+                         emplacements_indisponibles: [5, 6, 7, 8, 9]};
+        window.palettiseur.etat.colis = Array.from({length: 10}, (_, i) => ({numero: 'C' + (i + 1), longueur: 120,
+            largeur: 80, hauteur: 60 + 10 * (i % 3), masse: 60, classe: i === 1 ? '3' : '', quantite: i === 3 ? 2 : 1,
+            priorite: 4, destination: ''}))""")
+    lancer_calcul(page)
+    assert page.evaluate("window.palettiseur.etat.avions.length") == 1
+    assert page.locator("tr.entete-non-places").count() == 0                       # tout est placé : pas de groupe
+
+    # 1. clic dans une case à saisir : le colis est en surbrillance, la case garde le focus
+    page.locator("#table-colis tr.ligne-colis[data-index='2'] [data-champ='masse']").click()
+    sel = page.evaluate("""(() => { const v = window.palettiseur.vue();
+        return {numero: window.palettiseur.etat.selection.numero, vue: v.selection.placement.colis.numero,
+                jaune: v.selection.mesh.material.emissive.getHex(), opaque: v.selection.mesh.material.opacity,
+                estompes: [...v.boites.values()].every(b => b === v.selection || b.mesh.material.opacity < 0.5),
+                halo: v.halo.material.depthTest, focus: document.activeElement.dataset.champ,
+                ligne: document.querySelector('#table-colis tr.selectionnee').dataset.index}; })()""")
+    assert sel == {"numero": "C3", "vue": "C3", "jaune": 0xfacc15, "opaque": 1, "estompes": True, "halo": False,
+                   "focus": "masse", "ligne": "2"}
+    assert "C3" in page.inner_text("#contenu-colis")
+    # une ligne de quantité 2 : ses deux unités sont en surbrillance
+    page.locator("#table-colis tr.ligne-colis[data-index='3'] [data-champ='longueur']").click()
+    assert page.evaluate("[...window.palettiseur.vue().groupeSelection].sort()") == ["C4-1", "C4-2"]
+    capturer(page, "surbrillance_liste")
+    page.keyboard.press("Escape")                       # dans une case : annule la saisie et quitte la case
+    page.keyboard.press("Escape")                       # puis retire la sélection
+    assert page.evaluate("window.palettiseur.vue().selection") is None
+    assert page.locator("#table-colis tr.selectionnee").count() == 0
+
+    # 2. ajout au formulaire avec Entrée : le colis rejoint les non placés, en bas de la liste, sous la séparation
+    ajouter_au_formulaire(page, "N1", 50, 40, 40, 10)
+    ajouter_au_formulaire(page, "N2", 60, 40, 30, 12)
+    ordre = page.evaluate("""[...document.querySelectorAll('#table-colis tbody tr')].map(t =>
+        t.classList.contains('entete-non-places') ? '---' : t.querySelector('[data-champ=numero]').value)""")
+    assert ordre == [f"C{k}" for k in range(1, 11)] + ["---", "N1", "N2"]
+    assert "Non placés : 2 colis" in page.inner_text("tr.entete-non-places")
+    assert page.locator("tr.entete-non-places [data-non-places]").all_inner_texts() == [
+        "↻ Refaire le calcul", "⤓ Placer sans recalcul", "⚙ Optimiser sans toucher aux palettes calculées"]
+    assert page.is_hidden("#bilan-perime") and page.locator("tr.ligne-colis.non-place").count() == 2
+    page.locator("tr.ligne-colis.non-place").first.locator("[data-champ='hauteur']").click()
+    assert "non placé" in page.inner_text("#contenu-colis") and page.evaluate("window.palettiseur.vue().selection") is None
+    page.locator("section.carte.liste .table-defilante").evaluate("e => e.scrollTop = e.scrollHeight")
+    page.wait_for_timeout(2500)                         # fin du clignotement de la ligne ajoutée
+    capturer(page, "liste_non_places", page.locator("section.carte.liste"))
+
+    # 3. placer sans recalcul : sur la palette existante, le groupe disparaît
+    page.click("[data-non-places='sans-recalcul']")
+    page.wait_for_function("window.palettiseur.etat.indexColis['N2'] !== undefined", timeout=30000)
+    assert page.evaluate("window.palettiseur.etat.avions[0].palettes.length") == 1
+    assert page.locator("tr.entete-non-places").count() == 0 and page.evaluate("window.palettiseur.etat.colis.length") == 12
+
+    # 4. placer en optimisant : nouvelle palette sur un emplacement libre, la palette calculée ne change pas
+    for k in range(1, 4):
+        ajouter_au_formulaire(page, f"G{k}", 120, 100, 90, 80)
+    avant = page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0].placements)")
+    page.click("[data-non-places='optimiser']")
+    page.wait_for_function("window.palettiseur.etat.indexColis['G3'] !== undefined && !document.querySelector('#btn-optimiser').disabled",
+                           timeout=120000)
+    palettes = page.evaluate("window.palettiseur.etat.avions[0].palettes.map(p => [p.numero, p.emplacements, p.placements.length])")
+    assert palettes == [[1, [1], 13], [2, [2], 3]]
+    assert page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0].placements)") == avant
+    assert "palettes déjà calculées inchangées" in page.inner_text("#notification")
+    assert page.locator("tr.entete-non-places").count() == 0
+
+    # 5. plan de la soute du bilan : rangée centrée sur l'axe du fuselage (y = 24 à 164)
+    cadres = page.evaluate("""[...document.querySelectorAll('#plan-bilan .emplacement')].map(g =>
+        g.getAttribute('transform').match(/translate\\(([\\d.]+) ([\\d.]+)\\)/).slice(1).map(Number))""")
+    assert len(cadres) == 9 and {y for _, y in cadres} == {48}                    # 48 + 92 / 2 = 94 : l'axe
+    largeur = float(page.get_attribute("#plan-bilan svg.plan-soute", "viewBox").split()[2])
+    assert cadres[0][0] == 92 and largeur - 8 - (cadres[-1][0] + 78) == 8        # 8 de marge après la dernière
+
+    # 6. refaire le calcul : tout est recalculé avec le nouveau colis
+    ajouter_au_formulaire(page, "R1", 50, 50, 50, 20)
+    page.click("[data-non-places='recalculer']")
+    page.wait_for_selector("#dlg-avions[open]", timeout=60000)
+    page.click("#btn-avions-ok")
+    page.wait_for_function("window.palettiseur.etat.indexColis['R1'] !== undefined && !document.querySelector('#btn-optimiser').disabled",
+                           timeout=120000)
+    assert page.locator("tr.entete-non-places").count() == 0
+    assert erreurs_js == []
+    page.evaluate("localStorage.clear()")
+    page.set_viewport_size({"width": 1480, "height": 920})

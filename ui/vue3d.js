@@ -57,6 +57,7 @@ export class Vue3D {
     this.options = { classes: {}, heat: { min: 0, max: 0 }, largeurPhysique: 274 };
     this.boites = new Map();      // clé "palette|numero" -> {mesh, edges, sprite, placement, palette}
     this.selection = null;
+    this.groupeSelection = new Set();   // autres unités de la même ligne de la liste, mises en évidence avec la sélection
     this.palettes = [];
 
     this.scene = new THREE.Scene();
@@ -137,6 +138,7 @@ export class Vue3D {
     this.boites.clear();
     this.halo = null;
     this.selection = null;
+    this.groupeSelection = new Set();
   }
 
   /** Affiche une ou plusieurs palettes (plusieurs = vue d'ensemble alignée selon Y). */
@@ -290,13 +292,21 @@ export class Vue3D {
         return (classes[c.classe] && classes[c.classe].couleur) || (classes[''] && classes[''].couleur) || COULEUR_ORDINAIRE;
     }
   }
+  /** Couleurs et opacités ; le colis sélectionné (et les autres unités de sa ligne) en surbrillance : teinte jaune,
+   *  opaque, les autres colis estompés pour qu'il reste visible même au milieu de la palette. */
   appliquerCouleurs() {
+    const actif = !!this.selection || this.groupeSelection.size > 0;
     for (const b of this.boites.values()) {
-      b.mesh.material.color.set(this.couleurDe(b.placement));
-      b.mesh.material.opacity = this.opacite;
-      b.mesh.material.transparent = this.opacite < 1;
-      b.mesh.material.depthWrite = this.opacite >= 0.99;
-      b.mesh.material.needsUpdate = true;
+      const m = b.mesh.material;
+      const choisi = b === this.selection || this.groupeSelection.has(b.placement.colis.numero);
+      const opacite = choisi ? 1 : actif ? Math.min(this.opacite, 0.28) : this.opacite;
+      m.color.set(this.couleurDe(b.placement));
+      m.emissive.set(choisi ? 0xfacc15 : 0x000000);
+      m.emissiveIntensity = choisi ? 0.6 : 1;
+      m.opacity = opacite;
+      m.transparent = opacite < 1;
+      m.depthWrite = opacite >= 0.99;
+      m.needsUpdate = true;
     }
     this.demanderRendu();
   }
@@ -309,22 +319,27 @@ export class Vue3D {
   }
 
   // ------------------------------------------------------------------ sélection
-  selectionner(numero, palette = null, notifier = false) {
+  /** Sélectionne un colis (surbrillance et cadre jaune visible à travers les autres colis). `groupe` : numéros des
+   *  autres unités de la même ligne de la liste, mises en évidence aussi. */
+  selectionner(numero, palette = null, notifier = false, groupe = []) {
     if (this.halo) { this.contenu.remove(this.halo); this.halo.geometry.dispose(); this.halo.material.dispose(); this.halo = null; }
     this.selection = null;
-    if (numero === null || numero === undefined) { this.demanderRendu(); return; }
+    this.groupeSelection = new Set(numero === null || numero === undefined ? [] : groupe);
+    if (numero === null || numero === undefined) { this.appliquerCouleurs(); return; }
     let boite = null;
     for (const b of this.boites.values()) {
       if (b.placement.colis.numero === numero && (palette === null || b.palette.numero === palette)) { boite = b; break; }
     }
-    if (!boite) { this.demanderRendu(); return; }
+    if (!boite) { this.appliquerCouleurs(); return; }
     this.selection = boite;
     const p = boite.placement;
     const geo = new THREE.BoxGeometry(p.dx * CM + 0.03, p.dy * CM + 0.03, p.dz * CM + 0.03);
-    this.halo = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+    this.halo = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true }));
+    this.halo.renderOrder = 999;
     boite.mesh.getWorldPosition(this.halo.position);
     this.contenu.add(this.halo);
-    this.demanderRendu();
+    this.appliquerCouleurs();
     if (notifier) this.surSelection(boite.placement, boite.palette);
   }
   intersection(e) {

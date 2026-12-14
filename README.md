@@ -20,8 +20,10 @@ d'un même **DAT** sont regroupés de préférence ; les armes et pièces de sé
 notebook (jamais sur la même palette, armes groupées de préférence). Chaque colis peut être **non gerbable** (il reste
 debout) ou une **munition** (au sol, chargée en dernier). Une **cargo list modifiée ou brute** (`.xlsx` ou `.ods`) s'importe
 directement et ses colis se corrigent dans une fenêtre avant validation. Si le fret ne tient pas dans un avion, il est
-réparti sur **plusieurs avions** selon les priorités, et des colis peuvent être **ajoutés sans refaire le calcul**, sur
-les palettes existantes d'abord. Le bouton **Mémo** rappelle le tableau de séparation des IATA et les codes OACI des
+réparti sur **plusieurs avions** selon les priorités. Les colis ajoutés après un calcul se rangent en bas de la liste,
+avec les **non placés** : on choisit de refaire le calcul, de les placer sans recalcul (sur les palettes existantes
+d'abord) ou de leur **confectionner de nouvelles palettes optimisées sans toucher aux palettes déjà calculées**. Un clic
+sur un colis de la liste le met en **surbrillance dans la vue 3D**. Le bouton **Mémo** rappelle le tableau de séparation des IATA et les codes OACI des
 aéroports.
 
 ![Vue d'ensemble](docs/captures/vue_ensemble.png)
@@ -70,9 +72,10 @@ aéroports.
 | Colis fragile | Seule option conservée : rien ne repose sur un colis fragile (case décochée par défaut : sans colis fragile, le résultat reste celui du notebook). |
 | Colis plus grands qu'une palette | Création automatique d'une **BIPAL** (2 palettes accouplées, 2,74 × 4,48 m) ou d'une **TRIPAL** (réservée à cet objet seul) ; au-delà, le colis est signalé « à charger en vrac ». |
 | Plusieurs avions | Avant le calcul, une **estimation sommaire** (10 s au plus : volume total, destinations, construction rapide) propose un nombre d'avions ; une fenêtre montre chaque avion avec les caractéristiques par défaut, modifiables (emplacements indisponibles sur le plan, passagers, charges, hauteurs, gabarit). L'**avion 1 emporte d'abord les colis AOG**, puis Immédiat, Urgent et Routine. Onglets **Avion 1, Avion 2…** au-dessus des onglets des palettes. S'il reste du fret, un **avion supplémentaire** est proposé avec ses caractéristiques. Voir [Plusieurs avions](#plusieurs-avions-et-ajout-sans-recalcul). |
-| Ajout sans recalcul | Bouton **Placer sans recalcul** (formulaire et fenêtre d'import) : les nouveaux colis se placent **d'abord sur les palettes existantes**, là où ils tiennent, sans refaire l'optimisation ; un colis sans destination va sur n'importe quelle palette. Une nouvelle palette n'est ouverte que si aucune palette existante ne convient, et la notification dit pourquoi. S'il faut un avion de plus, l'application propose de relancer l'optimisation. |
+| Colis non placés | Après un calcul, un colis saisi au formulaire (touche Entrée) rejoint les **non placés**, **en bas de la liste**, sous une ligne qui les sépare des colis placés. En tête de ce groupe, trois choix : **↻ Refaire le calcul** (tout est recalculé), **⤓ Placer sans recalcul** (ci-dessous) et **⚙ Optimiser sans toucher aux palettes calculées** : la méthode du notebook confectionne de nouvelles palettes pour ces colis, sur les emplacements restés libres, et les palettes déjà calculées ne bougent pas. Voir [Colis non placés](#colis-non-placés). |
+| Ajout sans recalcul | Bouton **Placer sans recalcul** (formulaire, fenêtre d'import et groupe des non placés) : les nouveaux colis se placent **d'abord sur les palettes existantes**, là où ils tiennent, sans refaire l'optimisation ; un colis sans destination va sur n'importe quelle palette. Une nouvelle palette n'est ouverte que si aucune palette existante ne convient, et la notification dit pourquoi. S'il faut un avion de plus, l'application propose de relancer l'optimisation. |
 | Mémo | Bouton **📋 Mémo** en haut de l'application : tableau 9.3.A de séparation des IATA (celui que le calcul applique) et codes OACI des aéroports, en métropole et hors métropole, avec une recherche. Les codes OACI sont aussi proposés dans les champs *Destination*. |
-| Visualisation 3D | Three.js, rotation / zoom / déplacement à la souris, **clic sur un colis** → numéro, dimensions, masse, orientation posée, position, colis porteurs et portés, taux de support. Vue d'ensemble ou palette par palette, vue de dessus, transparence. |
+| Visualisation 3D | Three.js, rotation / zoom / déplacement à la souris, **clic sur un colis** (dans la vue 3D, ou n'importe où sur sa ligne de la liste, cases à saisir comprises) → **surbrillance** (colis jaune et opaque, cadre visible à travers les autres colis, autres colis estompés ; toutes les unités d'une ligne de quantité > 1), numéro, dimensions, masse, orientation posée, position, colis porteurs et portés, taux de support. Vue d'ensemble ou palette par palette, vue de dessus, transparence. |
 | Visualisation en couleur | Une seule : mode **Catégories**, colis ordinaires en gris, une couleur par classe de colis spécial (légende). Les deux modes de coloriage de carte ont été retirés. |
 | Heat map | Mode **Heat map poids** : couleur du colis proportionnelle à sa masse (échelle commune à toutes les palettes). |
 | Comparer les étapes du calcul | Comme les visualisations du notebook : un sélecteur d'**étape** affiche en 3D les colis IATA placés (vue partielle), le placement heuristique complet, l'état après la VND, après le recentrage et la solution finale. |
@@ -110,8 +113,8 @@ Double-cliquer sur **`build_windows.bat`** (ou `python -m PyInstaller PaletteA40
 2. **Corriger la liste** si besoin : les cases de la liste (en bas à gauche) se modifient directement. Les séparateurs entre les panneaux se déplacent pour agrandir la liste ou la vue 3D.
 3. **Paramètres** (⚙), regroupés comme le notebook : *Calcul · cellule 2* (budget `temps_limite`, une destination par palette, regroupement par priorité et par DAT, support minimal, marge de hauteur du 5e essai), *Emplacements de palettes* (plan de la soute cliquable, case « Palettes identiques », charge et dimensions L / W / H de la soute et de la rampe, emplacements aux caractéristiques propres), *Gabarit de la palette 8* (case d'activation, vide à l'avant, longueur de la zone basse, hauteur limite), *Règles du projet* (couloir, axe des côtés, facteur masse, BIPAL / TRIPAL, tolérance de contact ; le bouton « Appliquer les règles du projet » règle le couloir à 14 cm et le facteur masse à 1) et *Avion* (passagers et masses). « Rétablir les valeurs du notebook » revient à la cellule 2.
 4. **Confectionner les palettes** : l'estimation sommaire (10 s au plus) propose un nombre d'avions, dont on vérifie les caractéristiques dans la fenêtre *Avions* ; puis une fenêtre d'avancement indique l'avion et la phase en cours (la VND montre le budget consommé), puis le plan apparaît en 3D. Onglets : *Avion 1, Avion 2…* s'il y a plusieurs avions, puis vue d'ensemble / palette par palette. Boutons de mode : *Catégories* et *Heat map poids*. Barre **Étape du calcul** : *1 – IATA placés (partiel)*, *2 – Heuristique complète*, *3 – Après la VND*, *4 – Après le recentrage*, *5 – Solution finale*. La carte **Qualité des palettes**, en bas de la colonne de droite, suit l'étape affichée.
-5. **Cliquer sur un colis** (dans la vue 3D, dans la liste, dans le contenu de la palette ou dans un message de vérification) pour ses détails ; depuis la liste, l'application passe à l'avion du colis.
-6. **Ajouter des colis sans recalcul** si besoin : *Placer sans recalcul* dans le formulaire ou dans la fenêtre d'import.
+5. **Cliquer sur un colis** (dans la vue 3D, dans la liste, dans le contenu de la palette ou dans un message de vérification) pour ses détails : il passe en surbrillance dans la vue 3D. Depuis la liste, un clic dans n'importe quelle case suffit, la case reste en saisie ; l'application passe à l'avion du colis. Échap retire la sélection (dans une case, un premier Échap annule la saisie).
+6. **Colis ajoutés après le calcul** : ils rejoignent les non placés, en bas de la liste ; choisir en tête du groupe *Refaire le calcul*, *Placer sans recalcul* ou *Optimiser sans toucher aux palettes calculées*. *Placer sans recalcul* existe aussi dans le formulaire et dans la fenêtre d'import.
 7. **Mémo** (📋) : tableau de séparation des IATA et codes OACI, à tout moment.
 8. **Exports** : *Plan CSV* (une ligne par colis avec avion, palette et position), *Plan JSON*, *Fiche palette* (imprimable, avec plan de dessus et zone de signatures), *Enregistrer* (projet JSON rechargeable). Les fichiers sont écrits dans le dossier `exports/`.
 
@@ -126,6 +129,8 @@ Double-cliquer sur **`build_windows.bat`** (ou `python -m PyInstaller PaletteA40
 | Qualité des palettes (bas de la colonne de droite) | Liste de colis modifiable |
 |---|---|
 | ![Qualité](docs/captures/qualite.png) | ![Liste modifiable](docs/captures/liste_modifiable.png) |
+
+![Clic sur une ligne de la liste : surbrillance dans la vue 3D](docs/captures/surbrillance_liste.png)
 
 ![Emplacements de palettes](docs/captures/plan_soute.png)
 
@@ -282,7 +287,7 @@ avions. Les avions prévus en trop ne sont pas calculés (le journal le dit).
 propose un avion de plus, avec les caractéristiques de base, modifiables. *Laisser ces colis à terre* garde le résultat
 tel quel.
 
-**Ajout sans recalcul.** *Placer sans recalcul* (formulaire ou fenêtre d'import) ajoute les colis à la liste et les place
+**Ajout sans recalcul.** *Placer sans recalcul* (formulaire, fenêtre d'import ou groupe des non placés) place les colis
 sans toucher au reste du chargement, **d'abord sur une palette existante** (avion 1 en premier). Parmi les palettes d'un
 avion où le colis tient, l'ordre est celui du notebook : celles qui portent déjà sa priorité, puis son DAT, puis celle qui
 reste la moins haute, à la position la plus basse et la plus centrée. Un colis **sans destination** peut rejoindre une
@@ -295,6 +300,21 @@ relancer l'optimisation complète.
 | Fenêtre *Avions* (estimation et caractéristiques) | Deux avions, contenu de la palette à droite |
 |---|---|
 | ![Fenêtre Avions](docs/captures/avions.png) | ![Plusieurs avions](docs/captures/plusieurs_avions.png) |
+
+### Colis non placés
+
+Après un calcul, un colis saisi dans le formulaire et validé (bouton ou touche Entrée) n'est pas traité tout de suite : il
+rejoint les **non placés**, en bas de la liste, sous une ligne rouge qui les sépare des colis placés (la liste défile
+jusqu'à lui). Les colis restés sans place au calcul (trop grands, excédent) y sont aussi ; leur raison s'affiche au survol
+de « non placé » et dans le détail du colis. En tête du groupe, trois choix :
+
+| Choix | Ce qui se passe |
+|---|---|
+| **↻ Refaire le calcul** | Calcul complet avec tous les colis de la liste, comme « Confectionner les palettes » : toutes les palettes peuvent changer. |
+| **⤓ Placer sans recalcul** | Les colis se placent là où ils tiennent, d'abord sur les palettes existantes (voir *Ajout sans recalcul* ci-dessus), sans calcul. |
+| **⚙ Optimiser sans toucher aux palettes calculées** | La méthode du notebook (CDP_9, même pipeline et même budget) confectionne de **nouvelles palettes** pour ces colis seulement, sur les emplacements restés libres : ceux des palettes existantes et les sièges des passagers sont réservés. Les palettes déjà calculées ne changent pas, ni colis ajouté, ni colis déplacé. Avion 1 d'abord ; s'il n'a plus d'emplacement, l'avion suivant ; sans emplacement libre nulle part, les colis restent non placés et il faut refaire le calcul ou ajouter un avion. |
+
+![Colis non placés en bas de la liste](docs/captures/liste_non_places.png)
 
 ## Mémo
 
@@ -400,7 +420,8 @@ palettiseur/
   avion.py                  emplacements libres, plan de la soute, attribution des palettes aux emplacements, bilan de masse
   indicateurs.py            indicateurs de qualité d'une palette (cellules 24 et 25 du notebook)
   notebook_cdp.py           code du notebook CDP_9 repris tel quel, accroches et conversion vers l'application (gabarit compris)
-  flotte.py                 plusieurs avions : estimation, répartition par priorité, avion supplémentaire, ajout sans recalcul
+  flotte.py                 plusieurs avions : estimation, répartition par priorité, avion supplémentaire, ajout sans recalcul,
+                            placement optimisé des non placés sans toucher aux palettes calculées
   fichiers.py               import CSV / JSON, exports
   import_cargo.py           lecture des cargo lists modifiée et brute (colonnes, classes, numéro de série, emballage, destination)
   lecteur_xlsx.py           lecteur .xlsx et .ods sans dépendance (zip + XML)
@@ -429,7 +450,7 @@ pip install pytest            # + playwright pour les tests d'interface, openpyx
 python -m pytest tests -q
 ```
 
-Les tests couvrent la géométrie, le tableau IATA, chaque phase du pipeline (validité d'un chargement, visibilité IATA, fusion, tassement vertical et horizontal, recentrage, zones), l'heuristique sur des listes aléatoires (aucune erreur de vérification, y compris pour chaque état intermédiaire, avec et sans les règles du projet), la **parité avec le notebook** (voir [ci-dessus](#parité-avec-le-notebook) : le notebook est exécuté et comparé position par position), le regroupement par DAT (groupes compatibles, DAT conflictuels, regroupement relâché), les catégories A et B, le gabarit de la palette 8 (moteur, vérification, plan, 3D), les deux axes des côtés, la visibilité des colis dangereux à chaque étape, le couloir, la matière d'emballage sans effet, les emplacements, le plan de la soute et les palettes aux caractéristiques propres, les indicateurs de qualité, l'absence de colis isolé, le lecteur `.xlsx` (comparé à openpyxl) et `.ods`, l'import des cargo lists modifiée et brute, les nouveautés de CDP_8 (priorités, destinations, colis non gerbables, munitions, TRIPAL exclusive, répartition sur plusieurs avions, avion supplémentaire, ajout sans recalcul : `tests/test_cdp8.py`), l'ajout sans recalcul sur les palettes existantes d'abord et le mémo (`tests/test_cdp9.py`), la vérification, la heat map, l'import/export, le calcul en arrière-plan, le moteur de relais et l'interface dans Chromium (parcours complet avec import Excel, import brut modifiable, plusieurs avions et ajout sans recalcul, mémo, liste modifiable, séparateurs, plan de la soute, palettes identiques ou non, ordre de la colonne de droite, avancement du calcul). Compter une quinzaine de minutes pour toute la suite : le notebook n'est pas optimisé (une trentaine de secondes pour l'heuristique des 54 colis, exécutée plusieurs fois) et le parcours d'interface calcule plusieurs plans. Pour régénérer les captures : `PALETTISEUR_CAPTURES=docs/captures python -m pytest tests/test_interface.py`.
+Les tests couvrent la géométrie, le tableau IATA, chaque phase du pipeline (validité d'un chargement, visibilité IATA, fusion, tassement vertical et horizontal, recentrage, zones), l'heuristique sur des listes aléatoires (aucune erreur de vérification, y compris pour chaque état intermédiaire, avec et sans les règles du projet), la **parité avec le notebook** (voir [ci-dessus](#parité-avec-le-notebook) : le notebook est exécuté et comparé position par position), le regroupement par DAT (groupes compatibles, DAT conflictuels, regroupement relâché), les catégories A et B, le gabarit de la palette 8 (moteur, vérification, plan, 3D), les deux axes des côtés, la visibilité des colis dangereux à chaque étape, le couloir, la matière d'emballage sans effet, les emplacements, le plan de la soute et les palettes aux caractéristiques propres, les indicateurs de qualité, l'absence de colis isolé, le lecteur `.xlsx` (comparé à openpyxl) et `.ods`, l'import des cargo lists modifiée et brute, les nouveautés de CDP_8 (priorités, destinations, colis non gerbables, munitions, TRIPAL exclusive, répartition sur plusieurs avions, avion supplémentaire, ajout sans recalcul : `tests/test_cdp8.py`), l'ajout sans recalcul sur les palettes existantes d'abord et le mémo (`tests/test_cdp9.py`), le placement optimisé des colis non placés sans toucher aux palettes calculées (`tests/test_non_places.py`), la vérification, la heat map, l'import/export, le calcul en arrière-plan, le moteur de relais et l'interface dans Chromium (parcours complet avec import Excel, import brut modifiable, plusieurs avions et ajout sans recalcul, mémo, surbrillance depuis la liste et groupe des non placés, liste modifiable, séparateurs, plan de la soute, palettes identiques ou non, ordre de la colonne de droite, avancement du calcul). Compter une quinzaine de minutes pour toute la suite : le notebook n'est pas optimisé (une trentaine de secondes pour l'heuristique des 54 colis, exécutée plusieurs fois) et le parcours d'interface calcule plusieurs plans. Pour régénérer les captures : `PALETTISEUR_CAPTURES=docs/captures python -m pytest tests/test_interface.py`.
 
 ## Limites et pistes d'amélioration
 
@@ -438,6 +459,7 @@ Les tests couvrent la géométrie, le tableau IATA, chaque phase du pipeline (va
 - Le moteur de relais (BIPAL / TRIPAL, plus de 150 colis) ignore le gabarit de la palette 8 et n'utilise pas cet emplacement.
 - Plusieurs avions : l'estimation est sommaire ; chaque avion dispose du budget de calcul complet, le temps total croît donc avec le nombre d'avions ; si le notebook doit reporter des palettes, la priorité stricte entre avions est respectée palette par palette, pas colis par colis (un colis Routine peut combler une palette de l'avion 1).
 - L'ajout sans recalcul cherche seulement une place libre sur les palettes existantes, sans déplacer les colis déjà placés : le chargement obtenu est moins compact qu'un nouveau calcul. Un colis d'une autre destination ouvre une nouvelle palette tant que « Une seule destination par palette » est cochée.
+- « Optimiser sans toucher aux palettes calculées » ne remplit pas les palettes existantes : même pour un seul petit colis, il ouvre une nouvelle palette (c'est le rôle de « Placer sans recalcul » de compléter les palettes existantes). Il lui faut un emplacement libre.
 - Le positionnement des munitions « sur un bord accessible » est contrôlé par la visibilité depuis un côté, comme les colis IATA ; leur ordre réel de chargement reste celui du mécanicien navigant.
 - Les sièges des passagers sont supposés prendre les emplacements de l'avant de la soute ; le plan permet de corriger cette hypothèse en déclarant des emplacements indisponibles.
 - Le plan de la soute est schématique : il numérote les emplacements dans l'ordre où les palettes les occupent, sans position exacte dans l'avion (« le positionnement reste hors périmètre »).

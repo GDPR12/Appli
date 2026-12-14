@@ -18,6 +18,9 @@ existantes (avion 1 d'abord), puis sur une nouvelle palette d'un emplacement lib
 l'interface propose de relancer l'optimisation. Un colis sans destination peut rejoindre une palette de n'importe
 quelle destination. Parmi les palettes existantes d'un avion, on préfère, comme le notebook, celles qui portent déjà sa
 priorité puis son DAT, puis la position qui monte le moins la palette.
+
+Ils peuvent aussi être placés **en optimisant** sans toucher aux palettes déjà calculées : la méthode du notebook
+confectionne pour eux de nouvelles palettes sur les emplacements restés libres (``placer_en_optimisant``).
 """
 
 from __future__ import annotations
@@ -385,6 +388,59 @@ def ajouter_sans_recalcul(avions: list[tuple[Parametres, list[Palette]]], nouvea
             else:
                 bilan["non_places"].append((colis, "aucune position valide, même sur une palette vide"))
     bilan["nouvel_avion"] = bool(bilan["excedent"])
+    return bilan
+
+
+MOTIF_SANS_EMPLACEMENT = ("plus d'emplacement libre pour une nouvelle palette : refaites le calcul complet ou ajoutez "
+                          "un avion")
+
+
+def placer_en_optimisant(avions: list[tuple[Parametres, list[Palette]]], nouveaux: list[Colis],
+                         regles: ReglesSeparation | None = None, progression=None) -> dict:
+    """Place des colis sur de **nouvelles** palettes confectionnées par la méthode du notebook, sur les emplacements
+    restés libres ; les palettes déjà calculées ne changent pas (ni colis ajouté, ni colis déplacé).
+
+    Avion 1 d'abord : les emplacements des palettes existantes et les sièges des passagers sont réservés, la sélection
+    par priorité désigne les colis qui remplissent les emplacements libres, le reste passe à l'avion suivant. Les
+    palettes sans emplacement après le dernier avion restent non placées (``MOTIF_SANS_EMPLACEMENT``). Modifie les
+    listes de palettes en place ; retourne ``{"nouvelles_palettes": [(colis, k, numero)], "non_places": [(colis,
+    motif, k)], "duree": s, "palettes": {k: [numéros]}}``."""
+    regles = regles or regles_par_defaut()
+    bilan = {"nouvelles_palettes": [], "non_places": [], "duree": 0.0, "palettes": {}}
+    if not avions:
+        return bilan
+    restants = _ordre_priorites(list(nouveaux), avions[0][0])
+    for k, (params, palettes) in enumerate(avions):
+        if not restants:
+            break
+        pris = {n for pal in palettes for n in pal.emplacements}
+        if not [n for n in params.emplacements_libres() if n not in pris]:
+            continue
+        # Emplacements des palettes existantes et sièges réservés : seuls les emplacements libres restent.
+        reserves = params.emplacements_marques() | pris | set(params.emplacements_passagers())
+        p = replace(params, emplacements_indisponibles=sorted(reserves))
+        dernier = k == len(avions) - 1
+        lot, restants = (restants, []) if dernier else selection_avion(restants, p, regles)
+        if not lot:
+            continue
+        suivi = None
+        if progression is not None:
+            def suivi(phase, budget=None, k=k):
+                progression(phase, budget, k + 1, len(avions))
+        resultat = optimiser(lot, p, regles, progression=suivi)
+        bilan["duree"] += resultat.duree
+        reattribuer_par_priorite(resultat.palettes, p)
+        reportes = [pal for pal in resultat.palettes if _sans_emplacement(pal)]
+        premier = max((pal.numero for pal in palettes), default=0) + 1
+        gardees = [pal for pal in resultat.palettes if not _sans_emplacement(pal)]
+        for i, pal in enumerate(gardees, start=premier):
+            pal.numero = i
+            bilan["nouvelles_palettes"].extend((pl.colis, k, pal.numero) for pl in pal.placements)
+        palettes.extend(gardees)
+        bilan["palettes"][k] = [pal.numero for pal in gardees]
+        bilan["non_places"].extend((c, motif, k) for c, motif in resultat.non_places)
+        restants = _ordre_priorites([pl.colis for pal in reportes for pl in pal.placements] + restants, params)
+    bilan["non_places"].extend((c, MOTIF_SANS_EMPLACEMENT, len(avions) - 1) for c in restants)
     return bilan
 
 

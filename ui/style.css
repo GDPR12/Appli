@@ -76,6 +76,21 @@ td { padding: 5px 6px; border-bottom: 1px solid #edf0f4; white-space: nowrap; ve
 tr.ligne-colis { cursor: pointer; }
 tr.ligne-colis:hover { background: #f5f8fd; }
 tr.ligne-colis.selectionnee { background: #e3edfb; }
+tr.ligne-colis.selectionnee td { box-shadow: inset 0 2px 0 #f59e0b, inset 0 -2px 0 #f59e0b; }
+tr.ligne-colis.selectionnee td:first-child { box-shadow: inset 3px 2px 0 #f59e0b, inset 0 -2px 0 #f59e0b; }
+/* Colis non placés : en bas de la liste, sous une ligne qui les sépare des colis placés */
+tr.entete-non-places td { padding: 0; border-top: 3px solid var(--danger); background: #fdf3f2; }
+.non-places-tete { position: sticky; left: 0; width: var(--largeur-liste, 100%); max-width: 100%; padding: 7px 8px; white-space: normal;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.titre-non-places { color: var(--danger); font-size: 12.5px; }
+.titre-non-places strong { font-size: 13px; }
+.actions-non-places { display: flex; flex-wrap: wrap; gap: 6px; }
+.actions-non-places button { background: #fff; white-space: nowrap; }
+tr.ligne-colis.non-place { background: #fffafa; }
+tr.ligne-colis.non-place:hover { background: #fdf0ef; }
+tr.ligne-colis.non-place.selectionnee { background: #e3edfb; }
+tr.ligne-colis.nouvelle td { animation: ligne-nouvelle 2.4s ease-out; }
+@keyframes ligne-nouvelle { 0%, 35% { background: #fde68a; } 100% { background: transparent; } }
 td .num { font-weight: 600; }
 td .commentaire { display: block; color: var(--texte-doux); font-size: 11px; white-space: normal; max-width: 130px; }
 td .qte { color: var(--primaire); font-weight: 600; font-size: 11px; margin-left: 3px; }

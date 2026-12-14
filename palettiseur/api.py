@@ -162,30 +162,26 @@ def estimer_avions(liste_colis: list[dict], parametres: dict | None) -> dict:
     return estimation
 
 
-def ajouter_colis(avions: list[dict], liste_colis: list[dict]) -> dict:
-    """Ajoute des colis à un résultat sans refaire le calcul. ``avions`` : les résultats de chaque avion tels que
-    l'interface les a reçus. Retourne les résultats mis à jour et le bilan de l'ajout (``nouvel_avion`` : il faudrait
-    un avion de plus, l'interface propose alors de relancer l'optimisation)."""
-    if not avions:
-        raise ValueError("aucun calcul à compléter : confectionnez d'abord les palettes")
-    nouveaux = colis_depuis_liste(liste_colis)
+def _etats_avions(avions: list[dict]) -> list[tuple[Parametres, list]]:
+    """Paramètres et palettes de chaque avion d'un résultat renvoyé par l'interface."""
     etats = []
     for a in avions:
         params = Parametres.depuis_dict(a.get("parametres"))
         etats.append((params, flotte.palettes_depuis_dicts(a.get("palettes", []), params)))
-    bilan = flotte.ajouter_sans_recalcul(etats, nouveaux)
+    return etats
+
+
+def _avions_completes(avions: list[dict], etats: list, numeros: set[str], non_places: dict[int, list],
+                      journal: dict[int, dict]) -> list[dict]:
+    """Résultats mis à jour après un ajout : palettes complétées, colis ``numeros`` retirés des anciens non placés
+    (ils viennent d'être replacés), nouveaux non placés et entrée de journal de chaque avion, étape finale recalculée."""
     sortie = []
     for k, (a, (params, palettes)) in enumerate(zip(avions, etats)):
-        non_places = [(Colis.depuis_dict(n["colis"]), n["motif"]) for n in a.get("non_places", [])]
-        if k == len(avions) - 1:
-            non_places += bilan["non_places"]
-        ajoutes = [c.numero for c, j, _ in bilan["places"] + bilan["nouvelles_palettes"] + bilan["excedent"] if j == k]
-        journal = list(a.get("journal", []))
-        if ajoutes:
-            journal.append({"phase": 6, "titre": "Colis ajoutés sans recalcul", "duree": 0.0, "ignoree": False,
-                            "texte": f"{len(ajoutes)} colis ajouté(s) là où ils tiennent : {', '.join(ajoutes)}."})
-        res = Resultat(palettes, non_places, params, a.get("duree", 0.0), a.get("iterations", 0),
-                       a.get("moteur", "notebook"), a.get("statut", "ok"), [], journal)
+        anciens = [(Colis.depuis_dict(n["colis"]), n["motif"]) for n in a.get("non_places", [])
+                   if n["colis"].get("numero") not in numeros]
+        entrees = list(a.get("journal", [])) + ([journal[k]] if k in journal else [])
+        res = Resultat(palettes, anciens + non_places.get(k, []), params, a.get("duree", 0.0), a.get("iterations", 0),
+                       a.get("moteur", "notebook"), a.get("statut", "ok"), [], entrees)
         d = resultat_vers_dict(res)
         etapes = [e for e in a.get("etapes", []) if e.get("cle") != "finale"]
         finale = next((e for e in a.get("etapes", []) if e.get("cle") == "finale"), None)
@@ -196,12 +192,66 @@ def ajouter_colis(avions: list[dict], liste_colis: list[dict]) -> dict:
         d["etapes"] = etapes
         d["nom"], d["reglages"] = a.get("nom", f"Avion {k + 1}"), a.get("reglages") or flotte.reglages_avion(params)
         sortie.append(d)
+    return sortie
+
+
+def ajouter_colis(avions: list[dict], liste_colis: list[dict]) -> dict:
+    """Ajoute des colis à un résultat sans refaire le calcul. ``avions`` : les résultats de chaque avion tels que
+    l'interface les a reçus. Retourne les résultats mis à jour et le bilan de l'ajout (``nouvel_avion`` : il faudrait
+    un avion de plus, l'interface propose alors de relancer l'optimisation). Des colis déjà dans la liste (non placés
+    par le calcul) peuvent être envoyés : ils quittent alors la liste des non placés de leur avion."""
+    if not avions:
+        raise ValueError("aucun calcul à compléter : confectionnez d'abord les palettes")
+    nouveaux = colis_depuis_liste(liste_colis)
+    etats = _etats_avions(avions)
+    bilan = flotte.ajouter_sans_recalcul(etats, nouveaux)
+    journal = {}
+    for k in range(len(avions)):
+        ajoutes = [c.numero for c, j, _ in bilan["places"] + bilan["nouvelles_palettes"] + bilan["excedent"] if j == k]
+        if ajoutes:
+            journal[k] = {"phase": 6, "titre": "Colis ajoutés sans recalcul", "duree": 0.0, "ignoree": False,
+                          "texte": f"{len(ajoutes)} colis ajouté(s) là où ils tiennent : {', '.join(ajoutes)}."}
+    sortie = _avions_completes(avions, etats, {c.numero for c in nouveaux}, {len(avions) - 1: bilan["non_places"]},
+                               journal)
     resume = {"places": len(bilan["places"]), "nouvelles_palettes": len(bilan["nouvelles_palettes"]),
               "excedent": len(bilan["excedent"]), "non_places": len(bilan["non_places"]),
               "nouvel_avion": bilan["nouvel_avion"],
               "detail": [{"colis": c.numero, "avion": j + 1, "palette": n, "mode": mode,
                           "motif": bilan["motifs"].get(c.numero, "")}
                          for mode in ("places", "nouvelles_palettes", "excedent") for c, j, n in bilan[mode]]}
+    return {"avions": sortie, "ajout": resume}
+
+
+def placer_en_optimisant(avions: list[dict], liste_colis: list[dict], progression=None) -> dict:
+    """Place des colis sur de nouvelles palettes confectionnées par la méthode du notebook, sur les emplacements libres
+    des avions calculés ; les palettes déjà calculées ne changent pas. Même réponse que ``ajouter_colis``."""
+    if not avions:
+        raise ValueError("aucun calcul à compléter : confectionnez d'abord les palettes")
+    nouveaux = colis_depuis_liste(liste_colis)
+    etats = _etats_avions(avions)
+    bilan = flotte.placer_en_optimisant(etats, nouveaux, progression=progression)
+    non_places: dict[int, list] = {}
+    for c, motif, k in bilan["non_places"]:
+        non_places.setdefault(k, []).append((c, motif))
+    journal = {}
+    for k, numeros in bilan["palettes"].items():
+        n = sum(1 for _, j, _ in bilan["nouvelles_palettes"] if j == k)
+        if numeros:
+            journal[k] = {"phase": 6, "titre": "Colis placés en optimisant", "duree": round(bilan["duree"], 2),
+                          "ignoree": False,
+                          "texte": (f"{n} colis sur {len(numeros)} nouvelle(s) palette(s) "
+                                    f"({', '.join(f'P{x}' for x in numeros)}), confectionnée(s) par la méthode du "
+                                    "notebook sur les emplacements libres ; les palettes déjà calculées n'ont pas "
+                                    "changé.")}
+    sortie = _avions_completes(avions, etats, {c.numero for c in nouveaux}, non_places, journal)
+    resume = {"places": len(bilan["nouvelles_palettes"]),
+              "nouvelles_palettes": sum(len(v) for v in bilan["palettes"].values()),
+              "excedent": 0, "non_places": len(bilan["non_places"]), "nouvel_avion": False,
+              "duree": round(bilan["duree"], 2),
+              "detail": [{"colis": c.numero, "avion": j + 1, "palette": n, "mode": "nouvelles_palettes", "motif": ""}
+                         for c, j, n in bilan["nouvelles_palettes"]]
+                        + [{"colis": c.numero, "avion": k + 1, "palette": None, "mode": "non_places", "motif": motif}
+                           for c, motif, k in bilan["non_places"]]}
     return {"avions": sortie, "ajout": resume}
 
 
@@ -230,6 +280,22 @@ def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None, avio
     """Lance le calcul dans un fil et retourne ``{"id", "budget"}`` ; ``etat_optimisation`` donne l'avancement. Avec
     ``avions`` (réglages de chaque avion), le calcul porte sur plusieurs avions (``lancer_flotte``)."""
     params = Parametres.depuis_dict(parametres)
+    if avions is not None:
+        return _demarrer(params.temps_limite, len(avions) or 1,
+                         lambda progression: lancer_flotte(liste_colis, parametres, avions, progression))
+    return _demarrer(params.temps_limite, 1, lambda progression: lancer_optimisation(liste_colis, parametres, progression))
+
+
+def demarrer_placement_optimise(avions: list[dict], liste_colis: list[dict]) -> dict:
+    """Lance ``placer_en_optimisant`` dans un fil, comme un calcul ; ``etat_optimisation`` donne l'avancement."""
+    if not avions:
+        raise ValueError("aucun calcul à compléter : confectionnez d'abord les palettes")
+    budget = Parametres.depuis_dict(avions[0].get("parametres")).temps_limite
+    return _demarrer(budget, len(avions), lambda progression: placer_en_optimisant(avions, liste_colis, progression))
+
+
+def _demarrer(budget: float, nombre_avions: int, calcul) -> dict:
+    """Exécute ``calcul(progression)`` dans un fil ; un seul calcul à la fois."""
     with _VERROU_TRAVAUX:
         if any(t["etat"] == "en_cours" for t in _TRAVAUX.values()):
             raise ValueError("un calcul est déjà en cours : attendez sa fin")
@@ -238,8 +304,8 @@ def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None, avio
         identifiant = uuid.uuid4().hex[:12]
         maintenant = time.time()
         travail = {"id": identifiant, "etat": "en_cours", "phase": "preparation", "debut": maintenant,
-                   "debut_phase": maintenant, "budget_phase": None, "budget": params.temps_limite,
-                   "avion": 1, "avions": len(avions) if avions else 1}
+                   "debut_phase": maintenant, "budget_phase": None, "budget": budget,
+                   "avion": 1, "avions": nombre_avions}
         _TRAVAUX[identifiant] = travail
 
     def progression(phase: str, budget: float | None = None, avion_: int | None = None, avions_: int | None = None) -> None:
@@ -249,11 +315,7 @@ def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None, avio
 
     def executer() -> None:
         try:
-            if avions is not None:
-                resultat = lancer_flotte(liste_colis, parametres, avions, progression)
-            else:
-                resultat = lancer_optimisation(liste_colis, parametres, progression)
-            travail["resultat"] = resultat
+            travail["resultat"] = calcul(progression)
             travail["etat"] = "termine"
         except Exception as erreur:  # noqa: BLE001 - l'erreur est rendue à l'interface
             traceback.print_exc()
@@ -263,7 +325,7 @@ def demarrer_optimisation(liste_colis: list[dict], parametres: dict | None, avio
             travail["fin"] = time.time()
 
     threading.Thread(target=executer, name=f"calcul-{identifiant}", daemon=True).start()
-    return {"id": identifiant, "budget": params.temps_limite}
+    return {"id": identifiant, "budget": budget}
 
 
 def etat_optimisation(identifiant: str) -> dict:

@@ -18,7 +18,7 @@ const etat = {
   paletteCourante: 'ensemble',
   etape: 'finale',       // étape du pipeline affichée : 'heuristique', 'apres_vnd' ou 'finale'
   mode: 'categories',
-  selection: null,       // {numero, palette}
+  selection: null,       // {numero, palette, groupe} : colis sélectionné (palette null s'il n'est pas placé)
   edition: null,         // index du colis en cours de modification
   perime: false,         // la liste ou les paramètres ont changé depuis le dernier calcul
 };
@@ -195,9 +195,14 @@ function surSoumission(e) {
   const { colis, erreurs } = lireFormulaire();
   const zoneErreur = $('#erreur-formulaire');
   if (erreurs.length) { zoneErreur.textContent = 'Corrigez : ' + erreurs.join(' ; ') + '.'; zoneErreur.hidden = false; return; }
-  if (etat.edition !== null) etat.colis[etat.edition] = colis; else etat.colis.push(colis);
-  sauvegarderLocal(); marquerPerime();
+  const ajout = etat.edition === null;
+  if (ajout) etat.colis.push(colis); else etat.colis[etat.edition] = colis;
+  sauvegarderLocal();
+  // Ajout après un calcul : le colis rejoint les non placés, en bas de la liste, avec les trois façons de les placer.
+  const groupe = ajout && etat.avions.length > 0;
+  if (!groupe) marquerPerime();
   afficherListe();
+  if (groupe) signalerLigne(etat.colis.length - 1);
   reinitialiserFormulaire();
   $('#f-longueur').focus();
 }
@@ -249,16 +254,68 @@ function marquerPerime() {
   etat.perime = true;
   $('#bilan-perime').hidden = false;
 }
+/** Unités d'une ligne de la liste (une ligne de quantité 3 « A » donne A-1, A-2 et A-3, comme pour le calcul). */
+function unitesDeLigne(c) {
+  const q = c.quantite || 1;
+  return q > 1 ? Array.from({ length: q }, (_, k) => `${c.numero}-${k + 1}`) : [c.numero];
+}
+/** Ligne de la liste qui porte ce numéro de colis (ou d'unité), -1 sinon. */
+function indexLigne(numero) {
+  if (numero === null || numero === undefined) return -1;
+  const exact = etat.colis.findIndex((c) => c.numero === numero);
+  return exact >= 0 ? exact : etat.colis.findIndex((c) => unitesDeLigne(c).includes(numero));
+}
+/** Raison donnée par le dernier calcul pour chaque colis non placé. */
+function motifsNonPlaces() {
+  const m = {};
+  for (const a of etat.avions) for (const n of a.non_places || []) m[n.colis.numero] = n.motif;
+  return m;
+}
+/** Unités pas encore placées (colis ajoutés après le calcul ou restés sans place), une par colis, prêtes à envoyer. */
+function unitesNonPlacees() {
+  const res = [];
+  for (const c of etat.colis) for (const n of unitesDeLigne(c)) if (!etat.indexColis[n]) res.push({ ...c, numero: n, quantite: 1 });
+  return res;
+}
 function afficherListe() {
   const corps = $('#table-colis tbody');
   corps.innerHTML = '';
-  etat.colis.forEach((c, i) => {
+  const choisie = etat.selection ? indexLigne(etat.selection.numero) : -1;
+  const motifs = etat.avions.length ? motifsNonPlaces() : {};
+  const lignes = etat.colis.map((c, i) => ({ c, i, pals: palettesDuColis(c) }));
+  // Après un calcul, les colis non placés (ou en partie) vont en bas, sous une ligne qui les sépare des colis placés.
+  const nonPlaces = etat.avions.length ? lignes.filter((l) => l.pals.includes('—')) : [];
+  const places = nonPlaces.length ? lignes.filter((l) => !l.pals.includes('—')) : lignes;
+  for (const l of places) corps.appendChild(ligneColis(l, choisie, motifs));
+  if (nonPlaces.length) {
+    corps.appendChild(enteteNonPlaces(nonPlaces));
+    for (const l of nonPlaces) corps.appendChild(ligneColis(l, choisie, motifs));
+  }
+  majTotaux();
+}
+/** En-tête du groupe des non placés : nombre de colis et les trois façons de les placer. */
+function enteteNonPlaces(lignes) {
+  const unites = lignes.reduce((s, l) => s + l.pals.filter((p) => p === '—').length, 0);
+  const tr = document.createElement('tr');
+  tr.className = 'entete-non-places';
+  tr.innerHTML = `<td colspan="15"><div class="non-places-tete">
+    <span class="titre-non-places"><strong>Non placés : ${unites} colis</strong> · ajoutés après le calcul ou restés sans place</span>
+    <span class="actions-non-places">
+      <button type="button" class="secondaire petit" data-non-places="recalculer" title="Refaire tout le calcul avec tous les colis de la liste : les palettes peuvent toutes changer">↻ Refaire le calcul</button>
+      <button type="button" class="secondaire petit" data-non-places="sans-recalcul" title="Placer ces colis là où ils tiennent, sans calcul : d'abord sur les palettes existantes, puis sur une nouvelle palette d'un emplacement libre">⤓ Placer sans recalcul</button>
+      <button type="button" class="secondaire petit" data-non-places="optimiser" title="Confectionner pour ces colis de nouvelles palettes optimisées (méthode du notebook) sur les emplacements libres : les palettes déjà calculées ne changent pas">⚙ Optimiser sans toucher aux palettes calculées</button>
+    </span></div></td>`;
+  return tr;
+}
+function ligneColis({ c, i, pals }, choisie, motifs) {
     const q = c.quantite || 1;
     const tr = document.createElement('tr');
-    tr.className = 'ligne-colis' + (etat.selection && etat.selection.base === c.numero ? ' selectionnee' : '');
+    const nonPlace = etat.avions.length > 0 && pals.includes('—');
+    tr.className = 'ligne-colis' + (nonPlace ? ' non-place' : '') + (i === choisie ? ' selectionnee' : '');
     tr.dataset.index = i;
-    const pals = palettesDuColis(c);
-    const palTxt = pals.length ? [...new Set(pals)].map((p) => (p === '—' ? '<span class="danger">non placé</span>' : p)).join(', ') : '';
+    const motif = unitesDeLigne(c).map((n) => motifs[n]).find(Boolean)
+      || 'pas encore placé : ajouté après le calcul (choix en tête des colis non placés)';
+    const palTxt = pals.length ? [...new Set(pals)].map((p) => (p === '—' ? `<span class="danger" title="${echapper(motif)}">non placé</span>` : p)).join(', ') : '';
     const info = [c.commentaire, c.emballage ? `emballage : ${libelleEmballage(c.emballage)}` : '', c.reference ? `n° de série ${c.reference}` : ''].filter(Boolean).join(' · ');
     const nb = (champ, valeur, pas, min, titre) => `<td class="c-nb"><input class="edit" type="number" data-champ="${champ}" value="${valeur}" step="${pas}" min="${min}" aria-label="${titre}" title="${titre}"></td>`;
     tr.innerHTML = `
@@ -274,9 +331,21 @@ function afficherListe() {
       <td class="c-dat"><input class="edit" type="text" data-champ="dat" value="${echapper(c.dat || '')}" placeholder="—" aria-label="DAT" title="DAT"></td>
       <td class="c-palette">${palTxt}</td>
       <td class="actions-ligne"><button class="lien" data-action="editer" title="Modifier tous les champs (commentaire, emballage…)">✎</button><button class="lien danger" data-action="supprimer" title="Supprimer">🗑</button></td>`;
-    corps.appendChild(tr);
-  });
-  majTotaux();
+    return tr;
+}
+/** Met en évidence la ligne du colis sélectionné, sans redessiner la liste (la case en cours de saisie garde le focus). */
+function marquerSelectionListe(defiler = false) {
+  const i = etat.selection ? indexLigne(etat.selection.numero) : -1;
+  for (const tr of $$('#table-colis tr.ligne-colis')) tr.classList.toggle('selectionnee', Number(tr.dataset.index) === i);
+  if (defiler && i >= 0) $(`#table-colis tr.ligne-colis[data-index="${i}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+/** Fait défiler la liste jusqu'à une ligne et la fait clignoter (colis qui vient d'être ajouté). */
+function signalerLigne(i) {
+  const tr = $(`#table-colis tr.ligne-colis[data-index="${i}"]`);
+  if (!tr) return;
+  tr.scrollIntoView({ block: 'nearest' });
+  tr.classList.add('nouvelle');
+  setTimeout(() => tr.classList.remove('nouvelle'), 2400);
 }
 function valeurDefaut(champ) {
   if (champ === 'quantite') return 1;
@@ -329,7 +398,9 @@ function surModifListe(e) {
       el.title = libelleClasse(valeur);
     }
     if (champ === 'priorite') el.title = libellePriorite(valeur);
-    if (champ === 'numero' && etat.selection && etat.selection.base === ancienNumero) etat.selection = null;
+    if (champ === 'numero' && etat.selection && indexLigne(etat.selection.numero) === -1 && ancienNumero !== valeur) {
+      etat.selection = null; vue.selectionner(null); afficherInfoColis(null);
+    }
     if (etat.edition === i) remplirFormulaire(c);
     sauvegarderLocal(); majTotaux(); marquerPerime();
   } catch (erreur) {
@@ -347,7 +418,9 @@ function surToucheListe(e) {
   if (!el || !tr) return;
   if (e.key === 'Enter') {
     e.preventDefault();
-    const suivante = (e.shiftKey ? tr.previousElementSibling : tr.nextElementSibling)?.querySelector(`[data-champ="${el.dataset.champ}"]`);
+    let voisine = tr;
+    do { voisine = e.shiftKey ? voisine.previousElementSibling : voisine.nextElementSibling; } while (voisine && !voisine.classList.contains('ligne-colis'));
+    const suivante = voisine?.querySelector(`[data-champ="${el.dataset.champ}"]`);
     el.blur();                                  // valide la case (événement change), puis passe au colis suivant
     if (suivante) { suivante.focus(); suivante.select?.(); }
   } else if (e.key === 'Escape') {
@@ -358,7 +431,8 @@ function surToucheListe(e) {
   }
 }
 function surClicListe(e) {
-  if (e.target.closest('input, select')) return;              // on édite une case : pas de sélection dans la vue 3D
+  const choix = e.target.closest('[data-non-places]');
+  if (choix) { actionNonPlaces(choix.dataset.nonPlaces); return; }
   const tr = e.target.closest('tr.ligne-colis');
   if (!tr) return;
   const i = parseInt(tr.dataset.index, 10);
@@ -378,11 +452,56 @@ function surClicListe(e) {
     $('#f-longueur').focus();
     return;
   }
-  // Sélection dans la vue 3D
+  // Clic n'importe où sur la ligne, cases à saisir comprises : le colis est mis en surbrillance dans la vue 3D.
+  selectionnerLigne(i);
+}
+/** Une case de la liste prend le focus (clic, Tab, Entrée) : son colis est mis en surbrillance dans la vue 3D. */
+function surFocusListe(e) {
+  const tr = e.target.closest('tr.ligne-colis');
+  if (tr && e.target.closest('input, select')) selectionnerLigne(parseInt(tr.dataset.index, 10));
+}
+/** Sélectionne le colis d'une ligne de la liste : surbrillance dans la vue 3D (toutes ses unités placées sur la palette
+ *  affichée), fiche du colis à droite. La liste n'est pas redessinée : la case cliquée garde le focus. */
+function selectionnerLigne(i) {
   const c = etat.colis[i];
-  const numero = (c.quantite || 1) > 1 ? `${c.numero}-1` : c.numero;
+  if (!c) return;
+  if (etat.selection && indexLigne(etat.selection.numero) === i) return;      // déjà sélectionné
+  const placees = unitesDeLigne(c).filter((n) => etat.indexColis[n]);
+  if (!placees.length) {                       // pas (encore) placé : rien à montrer dans la vue 3D
+    etat.selection = { numero: unitesDeLigne(c)[0], palette: null, groupe: [] };
+    vue.selectionner(null);
+    afficherInfoNonPlace(c);
+    marquerSelectionListe();
+    return;
+  }
+  const actif = document.activeElement;
   if (etat.resultat && etat.etape !== 'finale') changerEtape('finale');
-  selectionnerColis(numero, null, true);
+  selectionnerColis(placees[0], null, true, placees);
+  // Si la liste a été redessinée (changement d'avion), la même case reprend le focus.
+  if (actif?.dataset?.champ && !document.body.contains(actif)) {
+    $(`#table-colis tr.ligne-colis[data-index="${i}"] [data-champ="${actif.dataset.champ}"]`)?.focus();
+  }
+}
+/** Fiche d'un colis non placé (à droite) : ses caractéristiques et la raison. */
+function afficherInfoNonPlace(c) {
+  const motifs = motifsNonPlaces();
+  const motif = unitesDeLigne(c).map((n) => motifs[n]).find(Boolean)
+    || (etat.avions.length ? 'ajouté après le calcul : choisissez comment le placer en tête des colis non placés' : 'aucun calcul pour l\'instant');
+  $('#contenu-colis').innerHTML = `<div class="fiche-info"><dl>
+    <dt>Numéro</dt><dd><strong>${echapper(c.numero)}</strong>${(c.quantite || 1) > 1 ? ` × ${c.quantite}` : ''} · <span class="danger">non placé</span></dd>
+    <dt>Dimensions</dt><dd>${nombre(c.longueur, 1)} × ${nombre(c.largeur, 1)} × ${nombre(c.hauteur, 1)} cm</dd>
+    <dt>Masse</dt><dd>${nombre(c.masse, 1)} kg</dd>
+    <dt>Classe</dt><dd>${chipClasse(c.classe)} ${echapper(libelleClasse(c.classe))}</dd>
+    <dt>Raison</dt><dd>${echapper(motif)}</dd>
+  </dl></div>`;
+}
+/** Les trois choix en tête des colis non placés. */
+async function actionNonPlaces(action) {
+  if (action === 'recalculer') { await optimiser(); return; }
+  const unites = unitesNonPlacees();
+  if (!unites.length) { notifier('Tous les colis de la liste sont placés.'); return; }
+  if (action === 'sans-recalcul') await placerSansRecalcul(unites, true);
+  else if (action === 'optimiser') await placerEnOptimisant(unites);
 }
 
 // ---------------------------------------------------------------- paramètres
@@ -834,7 +953,7 @@ function afficherVue() {
     largeurPhysique: res.parametres.largeur_palette,
   });
   vue.setMode(etat.mode);
-  if (etat.selection) vue.selectionner(etat.selection.numero, etat.selection.palette);
+  if (etat.selection) vue.selectionner(etat.selection.numero, etat.selection.palette, false, etat.selection.groupe || []);
   afficherLegende();
   afficherInfoPalette(etat.paletteCourante === 'ensemble' ? null : etat.paletteCourante);
 }
@@ -1025,7 +1144,7 @@ function afficherInfoColis(placement, palette) {
     ${c.commentaire ? `<dt>Commentaire</dt><dd>${echapper(c.commentaire)}</dd>` : ''}
   </dl></div>`;
 }
-function selectionnerColis(numero, palette = null, depuisListe = false) {
+function selectionnerColis(numero, palette = null, depuisListe = false, groupe = []) {
   const ou = etat.indexColis[numero];
   if (palette === null && ou && ou.avion !== etat.avionCourant) changerAvion(ou.avion);
   const res = donnees();
@@ -1035,16 +1154,16 @@ function selectionnerColis(numero, palette = null, depuisListe = false) {
     if (p.colis.numero === numero && (palette === null || pal.numero === palette)) { cible = { p, pal }; break; }
   }
   if (!cible) { notifier(`Le colis ${numero} n'est pas placé sur une palette.`, true); return; }
-  etat.selection = { numero, palette: cible.pal.numero, base: numero.replace(/-\d+$/, '') };
+  etat.selection = { numero, palette: cible.pal.numero, groupe };
   // Si la palette affichée ne contient pas le colis, on bascule sur sa palette.
   if (etat.paletteCourante !== 'ensemble' && etat.paletteCourante !== cible.pal.numero) {
     etat.paletteCourante = cible.pal.numero;
     afficherOnglets(); afficherVue();
   }
-  vue.selectionner(numero, cible.pal.numero, false);
+  vue.selectionner(numero, cible.pal.numero, false, groupe);
   afficherInfoColis(cible.p, cible.pal);
   afficherInfoPalette(cible.pal.numero);
-  if (depuisListe) afficherListe();
+  if (depuisListe) marquerSelectionListe(true);
 }
 function afficherMessages() {
   const res = donnees();
@@ -1248,16 +1367,16 @@ async function validerImportExcel(mode) {
 // ---------------------------------------------------------------- ajout de colis sans recalcul
 /** Ajoute des colis à la liste et les place dans le chargement déjà calculé, sans refaire l'optimisation. Rend vrai si
  *  l'ajout a eu lieu. S'il faut un avion de plus, propose de relancer l'optimisation. */
-async function placerSansRecalcul(nouveaux) {
+async function placerSansRecalcul(nouveaux, dejaDansLaListe = false) {
   if (!etat.avions.length) { notifier('Aucun chargement calculé : confectionnez d\'abord les palettes.', true); return false; }
   if (!nouveaux.length) return false;
   const existants = new Set(etat.colis.map((c) => c.numero));
-  const doublon = nouveaux.find((c) => existants.has(c.numero));
+  const doublon = dejaDansLaListe ? null : nouveaux.find((c) => existants.has(c.numero));
   if (doublon) { notifier(`Le numéro « ${doublon.numero} » existe déjà dans la liste.`, true); return false; }
   try {
     const rep = await api('/api/ajouter_colis', { avions: etat.avions, colis: nouveaux });
     const perime = etat.perime;
-    etat.colis = etat.colis.concat(nouveaux);
+    if (!dejaDansLaListe) etat.colis = etat.colis.concat(nouveaux);
     sauvegarderLocal();
     installerAvions(rep.avions, etat.avionCourant);
     etat.perime = perime;
@@ -1276,6 +1395,37 @@ async function placerSansRecalcul(nouveaux) {
   } catch (e) {
     notifier('Ajout impossible : ' + e.message, true);
     return false;
+  }
+}
+/** Colis non placés : nouvelles palettes confectionnées par la méthode du notebook sur les emplacements libres, en
+ *  arrière-plan comme un calcul complet ; les palettes déjà calculées ne changent pas. */
+async function placerEnOptimisant(unites) {
+  if (!etat.avions.length || !unites.length) return false;
+  $('#btn-optimiser').disabled = true;
+  $$('[data-non-places]').forEach((b) => { b.disabled = true; });
+  $('#chargement').hidden = false;
+  decalageAvions = 0;
+  afficherAvancement({ libelle: 'Préparation des colis', phase: 'preparation', ecoule: 0, ecoule_phase: 0, budget: etat.parametres.temps_limite });
+  try {
+    const dem = await api('/api/placer_optimise_demarrer', { avions: etat.avions, colis: unites });
+    const rep = await attendreCalcul(dem.id);
+    const perime = etat.perime;
+    installerAvions(rep.avions, etat.avionCourant);
+    etat.perime = perime;
+    $('#bilan-perime').hidden = !perime;
+    const a = rep.ajout;
+    const raisons = (a.detail || []).filter((d) => d.motif).map((d) => `${echapper(d.colis)} : ${echapper(d.motif)}`);
+    notifier(`Placement optimisé : ${a.places} colis sur ${a.nouvelles_palettes} nouvelle(s) palette(s), palettes déjà calculées inchangées`
+      + (a.non_places ? `, ${a.non_places} colis non placé(s)` : '') + '.' + (raisons.length ? `<br>${raisons.join('<br>')}` : ''),
+      a.non_places > 0, true);
+    return true;
+  } catch (e) {
+    notifier('Placement impossible : ' + e.message, true);
+    return false;
+  } finally {
+    $('#chargement').hidden = true;
+    $('#btn-optimiser').disabled = false;
+    $$('[data-non-places]').forEach((b) => { b.disabled = false; });
   }
 }
 async function exporter(format, extra = {}) {
@@ -1461,7 +1611,7 @@ async function initialiser() {
   vue = new Vue3D($('#vue3d'), {
     surSelection: (placement, palette) => {
       if (placement) selectionnerColis(placement.colis.numero, palette.numero, true);
-      else { etat.selection = null; afficherInfoColis(null); afficherListe(); afficherInfoPalette(etat.paletteCourante === 'ensemble' ? null : etat.paletteCourante); }
+      else { etat.selection = null; afficherInfoColis(null); marquerSelectionListe(); afficherInfoPalette(etat.paletteCourante === 'ensemble' ? null : etat.paletteCourante); }
     },
     surSurvol: (info) => {
       let bulle = $('#vue3d .info-bulle');
@@ -1484,6 +1634,10 @@ async function initialiser() {
   $('#f-classe').addEventListener('change', surChangementClasse);
   $('#btn-ajouter-direct').addEventListener('click', surAjoutDirect);
   $('#table-colis').addEventListener('click', surClicListe);
+  $('#table-colis').addEventListener('focusin', surFocusListe);
+  // Largeur visible de la liste : l'en-tête des non placés y reste lisible même quand le tableau défile en largeur.
+  const defilante = $('#table-colis').closest('.table-defilante');
+  new ResizeObserver(() => defilante.style.setProperty('--largeur-liste', `${defilante.clientWidth}px`)).observe(defilante);
   $('#table-colis').addEventListener('change', surModifListe);
   $('#table-colis').addEventListener('keydown', surToucheListe);
   $('#btn-vider').addEventListener('click', () => {
@@ -1596,11 +1750,12 @@ async function initialiser() {
   $('#btn-camera').addEventListener('click', () => vue.recadrer(false));
   $('#btn-dessus').addEventListener('click', () => vue.recadrer(true));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { etat.selection = null; vue.selectionner(null); afficherInfoColis(null); afficherListe(); }
+    if (e.key === 'Escape') { etat.selection = null; vue.selectionner(null); afficherInfoColis(null); marquerSelectionListe(); }
   });
 
   // Accès pour les tests automatisés
-  window.palettiseur = { etat, optimiser, selectionnerColis, changerAvion, placerSansRecalcul, ouvrirMemo, vue: () => vue };
+  window.palettiseur = { etat, optimiser, selectionnerColis, selectionnerLigne, changerAvion, placerSansRecalcul, placerEnOptimisant,
+    unitesNonPlacees, ouvrirMemo, vue: () => vue };
 }
 
 initialiser().catch((e) => { console.error(e); notifier('Initialisation impossible : ' + e.message, true); });
