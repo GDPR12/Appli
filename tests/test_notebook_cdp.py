@@ -53,7 +53,7 @@ def test_pipeline_complet_sur_l_exemple_du_notebook():
     assert erreurs(res) == []
     n = [len(e.palettes) for e in res.etapes[1:]]
     assert n[0] == 2 and n[1] <= n[0] and n[2] == n[1] == n[3]            # la VND ne dégrade pas le nombre de palettes
-    assert "essai 6" in res.journal[0]["texte"] and "Essai retenu : 6" in res.journal[0]["texte"]
+    assert "essai 1" in res.journal[0]["texte"] and "Essai retenu : 1" in res.journal[0]["texte"]      # CDP_9 : contact latéral
     # regroupement par DAT respecté : aucun DAT n'est réparti sur plusieurs palettes sauf scission par incompatibilité
     assert not [m for m in verifier(res) if m.code == "dat_reparti"]
 
