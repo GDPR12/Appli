@@ -1,0 +1,195 @@
+{
+ "_description": "Codes OACI des aéroports, recopiés des deux affiches « Codes OACI » (en métropole, hors métropole). Sur l'affiche hors métropole, le code de H5 (OJPH) est barré et corrigé à la main en OJHF. Fichier éditable : ajouter ou corriger une ligne met à jour le mémo et les suggestions de destination.",
+ "metropole": [
+  {
+   "nom": "Avord",
+   "code": "LFOA"
+  },
+  {
+   "nom": "Cazaux",
+   "code": "LFBC"
+  },
+  {
+   "nom": "CDG (Roissy-Charles de Gaulle)",
+   "code": "LFPG"
+  },
+  {
+   "nom": "Châteauroux",
+   "code": "LFLX"
+  },
+  {
+   "nom": "Cognac",
+   "code": "LFBG"
+  },
+  {
+   "nom": "Creil",
+   "code": "LFPC"
+  },
+  {
+   "nom": "Évreux",
+   "code": "LFOE"
+  },
+  {
+   "nom": "Istres",
+   "code": "LFMI"
+  },
+  {
+   "nom": "Luxeuil",
+   "code": "LFSX"
+  },
+  {
+   "nom": "Mont de Marsan",
+   "code": "LFBM"
+  },
+  {
+   "nom": "Nancy",
+   "code": "LFSN"
+  },
+  {
+   "nom": "Orange",
+   "code": "LFMO"
+  },
+  {
+   "nom": "Orléans",
+   "code": "LFOJ"
+  },
+  {
+   "nom": "Saint-Dizier",
+   "code": "LFSI"
+  },
+  {
+   "nom": "Solenzara",
+   "code": "LFKS"
+  },
+  {
+   "nom": "Villacoublay",
+   "code": "LFPV"
+  }
+ ],
+ "hors_metropole": [
+  {
+   "nom": "Abidjan",
+   "code": "DIAP"
+  },
+  {
+   "nom": "Al Asad",
+   "code": "ORAA"
+  },
+  {
+   "nom": "Al Dhafra",
+   "code": "OMAM"
+  },
+  {
+   "nom": "Al Udeid",
+   "code": "OTBH"
+  },
+  {
+   "nom": "Bagdad",
+   "code": "ORBI"
+  },
+  {
+   "nom": "Bagram",
+   "code": "OAIX"
+  },
+  {
+   "nom": "Bamako",
+   "code": "GABS"
+  },
+  {
+   "nom": "Beirut",
+   "code": "OLBA"
+  },
+  {
+   "nom": "Cayenne",
+   "code": "SOCA"
+  },
+  {
+   "nom": "Chania",
+   "code": "LGSA"
+  },
+  {
+   "nom": "Constanta",
+   "code": "LRCK"
+  },
+  {
+   "nom": "Dakar",
+   "code": "GOBD"
+  },
+  {
+   "nom": "Djibouti",
+   "code": "HDAM"
+  },
+  {
+   "nom": "Erbil",
+   "code": "ORER"
+  },
+  {
+   "nom": "Fort de France",
+   "code": "TFFF"
+  },
+  {
+   "nom": "Gao",
+   "code": "GAGO"
+  },
+  {
+   "nom": "H5",
+   "code": "OJHF"
+  },
+  {
+   "nom": "Libreville",
+   "code": "FOOL"
+  },
+  {
+   "nom": "Ménaka",
+   "code": "GAMK"
+  },
+  {
+   "nom": "Ndjamena",
+   "code": "FTTJ"
+  },
+  {
+   "nom": "Niamey",
+   "code": "DRRN"
+  },
+  {
+   "nom": "Nouméa",
+   "code": "NWWM"
+  },
+  {
+   "nom": "Ouagadougou",
+   "code": "DFFD"
+  },
+  {
+   "nom": "Pafos",
+   "code": "LCPH"
+  },
+  {
+   "nom": "Papeete",
+   "code": "NTAA"
+  },
+  {
+   "nom": "Rzeszow",
+   "code": "EPRZ"
+  },
+  {
+   "nom": "Siaulai",
+   "code": "EYSA"
+  },
+  {
+   "nom": "Tessalit",
+   "code": "GATS"
+  },
+  {
+   "nom": "Tombouctou",
+   "code": "GATB"
+  },
+  {
+   "nom": "Tontouta",
+   "code": "NWWW"
+  },
+  {
+   "nom": "Wunstorf",
+   "code": "ETNW"
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 """Plusieurs avions : estimation du nombre d'avions, répartition du fret par priorité, ajout de colis sans recalcul.
 
-La méthode du notebook CDP_8 confectionne les palettes d'un avion. Quand une cargo list ne tient pas dans un seul
+La méthode du notebook CDP_9 confectionne les palettes d'un avion. Quand une cargo list ne tient pas dans un seul
 avion, l'application :
 
 1. **estime** le nombre d'avions par un calcul sommaire (une dizaine de secondes) : le volume total, les destinations
@@ -15,7 +15,9 @@ avion, l'application :
 
 Les colis ajoutés après un calcul se placent là où ils tiennent, sans refaire le calcul : d'abord sur les palettes
 existantes (avion 1 d'abord), puis sur une nouvelle palette d'un emplacement libre ; s'il faut un avion de plus,
-l'interface propose de relancer l'optimisation.
+l'interface propose de relancer l'optimisation. Un colis sans destination peut rejoindre une palette de n'importe
+quelle destination. Parmi les palettes existantes d'un avion, on préfère, comme le notebook, celles qui portent déjà sa
+priorité puis son DAT, puis la position qui monte le moins la palette.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from .geometrie import orientations
 from .iata import ReglesSeparation, regles as regles_par_defaut
 from .modeles import Colis, Palette, Parametres, Placement, Resultat
 from .optimisation import (TOL, _Boite, _Chargement, _Compteur, _candidats, _classes_compatibles, _construire,
-                           _destination_refusee, _placement_heuristique, _position_valide, _preparer, _tripal_occupee,
+                           _placement_heuristique, _position_valide, _preparer, _tripal_occupee,
                            _type_requis, optimiser, strategies_deterministes)
 
 # Réglages propres à chaque avion (pop-up des avions) ; les autres paramètres sont communs à tous les avions.
@@ -224,13 +226,21 @@ def palettes_depuis_dicts(palettes: list[dict], params: Parametres) -> list[Pale
     return res
 
 
+def _destinations_compatibles(ch: _Chargement, colis: Colis, params: Parametres) -> bool:
+    """Une seule destination par palette (si le regroupement par destination est activé). Pour un ajout sans recalcul,
+    une destination non renseignée ne compte pas : un colis sans destination rejoint n'importe quelle palette."""
+    if not params.regrouper_par_destination:
+        return True
+    return len({b.colis.destination for b in ch.boites if b.colis.destination} | ({colis.destination} - {""})) <= 1
+
+
 def _position_libre(ch: _Chargement, colis: Colis, params: Parametres, regles: ReglesSeparation,
                     gabarit: dict | None):
     """Position la plus basse, puis la plus proche du centre, où le colis respecte toutes les règles (gabarit de la
     palette 8 compris) ; ``None`` sinon."""
     t = ch.type
     if ch.masse + colis.masse > t.masse_max + TOL or not _classes_compatibles(ch, colis, regles) \
-            or _tripal_occupee(ch) or _destination_refusee(ch, colis, params):
+            or _tripal_occupee(ch) or not _destinations_compatibles(ch, colis, params):
         return None
     meilleur = None
     for oi, (dx, dy, dz) in enumerate(orientations(colis)):
@@ -267,16 +277,35 @@ class _Avion:
         return [n for n in self.params.emplacements_libres() if n not in pris]
 
     def ajouter_sur_existante(self, colis: Colis, regles: ReglesSeparation) -> Palette | None:
+        """Meilleure palette existante (avec emplacement) où le colis tient : d'abord celles qui portent déjà sa priorité
+        puis son DAT (si ces regroupements sont activés, comme dans le notebook), puis la moins haute après l'ajout, puis
+        la position la plus basse et la plus centrée."""
+        p = self.params
+        meilleur = None
         for ch, pal in self.chargements:
             if not pal.emplacements:
                 continue                                    # palette d'excédent : pas tant qu'il reste de la place
-            boite = _position_libre(ch, colis, self.params, regles, self.gabarit(pal))
-            if boite is not None:
-                ch.boites.append(boite)
-                pal.placements.append(Placement(colis, boite.x1, boite.y1, boite.z1, boite.dx, boite.dy, boite.dz,
-                                                boite.orientation))
-                return pal
-        return None
+            boite = _position_libre(ch, colis, p, regles, self.gabarit(pal))
+            if boite is None:
+                continue
+            priorite_absente = p.regrouper_par_priorite and colis.priorite not in {b.colis.priorite for b in ch.boites}
+            dat_absent = p.regrouper_par_dat and bool(colis.dat) and colis.dat not in {b.colis.dat for b in ch.boites}
+            hauteur = max([b.z2 for b in ch.boites] + [boite.z2])
+            centre = abs(boite.x1 + boite.dx / 2 - ch.type.largeur / 2) + abs(boite.y1 + boite.dy / 2 - ch.type.longueur / 2)
+            cle = (priorite_absente, dat_absent, round(hauteur, 4), round(boite.z1, 4), centre)
+            if meilleur is None or cle < meilleur[0]:
+                meilleur = (cle, ch, pal, boite)
+        if meilleur is None:
+            return None
+        _, ch, pal, boite = meilleur
+        ch.boites.append(boite)
+        pal.placements.append(Placement(colis, boite.x1, boite.y1, boite.z1, boite.dx, boite.dy, boite.dz,
+                                        boite.orientation))
+        return pal
+
+    def destination_presente(self, colis: Colis) -> bool:
+        """Une palette existante (avec emplacement) peut-elle recevoir la destination du colis ?"""
+        return any(_destinations_compatibles(ch, colis, self.params) for ch, pal in self.chargements if pal.emplacements)
 
     def ouvrir(self, colis: Colis, regles: ReglesSeparation, sans_emplacement: bool = False) -> Palette | None:
         """Nouvelle palette sur un emplacement libre (ou sans emplacement : excédent) avec le colis."""
@@ -314,7 +343,7 @@ def ajouter_sans_recalcul(avions: list[tuple[Parametres, list[Palette]]], nouvea
     avion de plus : ``nouvel_avion`` est vrai). Modifie les palettes en place ; retourne le bilan de l'ajout."""
     regles = regles or regles_par_defaut()
     flotte = [_Avion(p, palettes) for p, palettes in avions]
-    bilan = {"places": [], "nouvelles_palettes": [], "excedent": [], "non_places": []}
+    bilan = {"places": [], "nouvelles_palettes": [], "excedent": [], "non_places": [], "motifs": {}}
     for colis in nouveaux:
         erreurs = colis.valider()
         if erreurs:
@@ -332,6 +361,13 @@ def ajouter_sans_recalcul(avions: list[tuple[Parametres, list[Palette]]], nouvea
                 fait = True
                 break
         if not fait:
+            # Pourquoi aucune palette existante ne convient : expliqué à l'utilisateur.
+            if not any(a.destination_presente(colis) for a in flotte):
+                bilan["motifs"][colis.numero] = (f"aucune palette existante ne va à {colis.destination} "
+                                                 "(une seule destination par palette)")
+            else:
+                bilan["motifs"][colis.numero] = ("pas de place sur les palettes existantes (hauteur, masse, appui, "
+                                                 "séparation IATA ou munitions)")
             for k, a in enumerate(flotte):
                 pal = a.ouvrir(colis, regles)
                 if pal is not None:

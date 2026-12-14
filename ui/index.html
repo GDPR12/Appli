@@ -29,6 +29,7 @@
     </div>
     <input type="file" id="fichier-import" accept=".xlsx,.xlsm,.ods,.csv,.txt,.json" hidden>
     <button id="btn-enregistrer" class="secondaire" title="Enregistrer la liste de colis et les paramètres (JSON)">Enregistrer</button>
+    <button id="btn-memo" class="secondaire" title="Mémos : tableau de séparation des IATA, codes OACI des aéroports">📋 Mémo</button>
     <button id="btn-parametres" class="secondaire" title="Paramètres de l'avion, des palettes et des règles">⚙ Paramètres</button>
     <button id="btn-optimiser" class="primaire" title="Calculer la répartition des colis sur les palettes">▶ Confectionner les palettes</button>
   </div>
@@ -68,7 +69,7 @@
             <select id="f-priorite"><option value="1">AOG</option><option value="2">Immédiat</option><option value="3">Urgent</option><option value="4" selected>Routine</option></select>
           </label>
           <label title="Destination (colonne « Arrival » de la cargo list) : une seule destination par palette">Destination
-            <input type="text" id="f-destination" placeholder="ex. GOOY (facultatif)">
+            <input type="text" id="f-destination" list="liste-oaci" placeholder="code OACI, ex. DIAP (facultatif)">
           </label>
         </div>
         <div class="cases ligne-cases">
@@ -284,7 +285,7 @@
         <p class="aide">Désactivées par défaut : le notebook ne les connaît pas, et le résultat s'écarte alors du sien.</p>
         <button type="button" class="secondaire petit" id="btn-regles-projet" title="Couloir de 14 cm par côté, aucun colis lourd sur un colis plus léger">Appliquer les règles du projet</button>
         <label title="Espace laissé libre pour le couloir sur chacun des deux côtés ; 0 = pas de couloir. Les colis de plus grande dimension sont placés dans la zone restante.">Couloir à laisser, par côté (cm)<input type="number" data-param="reduction_couloir" step="any" min="0"></label>
-        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook CDP_8 utilise l'axe x (274 cm) : ses colis IATA touchent l'une des deux faces de largeur.">Côtés du couloir et des colis IATA
+        <label title="Les deux extrémités de cet axe sont les côtés : le couloir y est laissé libre et les colis dangereux y sont accessibles. Le notebook CDP_9 utilise l'axe x (274 cm) : ses colis IATA touchent l'une des deux faces de largeur.">Côtés du couloir et des colis IATA
           <select data-param="axe_cotes"><option value="x">Axe x, 274 cm (notebook)</option><option value="y">Axe y, 224 cm</option></select></label>
         <p class="aide" id="aide-largeur-utile"></p>
         <label title="1,0 = un colis ne peut être posé que sur des colis au moins aussi lourds que lui ; 0 = pas de règle">Facteur masse dessus / dessous<input type="number" data-param="facteur_masse" step="any" min="0"></label>
@@ -349,6 +350,25 @@
     <button type="button" class="primaire" id="btn-fiche-imprimer">🖨 Imprimer</button>
   </div>
 </dialog>
+
+<!-- ===================== Mémo : séparation des IATA et codes OACI ===================== -->
+<dialog id="dlg-memo">
+  <h2>Mémo</h2>
+  <div class="onglets onglets-memo" role="tablist">
+    <button type="button" class="onglet actif" role="tab" data-memo="iata">Séparation des IATA</button>
+    <button type="button" class="onglet" role="tab" data-memo="oaci">Codes OACI</button>
+  </div>
+  <section class="memo-page" id="memo-iata"></section>
+  <section class="memo-page" id="memo-oaci" hidden>
+    <label class="memo-recherche">Rechercher un aéroport ou un code<input type="search" id="memo-recherche" placeholder="ex. Djibouti, HDAM"></label>
+    <div class="memo-oaci" id="memo-oaci-tables"></div>
+  </section>
+  <div class="boutons-dialogue">
+    <span class="espace"></span>
+    <button type="button" class="primaire" id="btn-memo-fermer">Fermer</button>
+  </div>
+</dialog>
+<datalist id="liste-oaci"></datalist>
 
 <div id="notification" class="notification" hidden></div>
 

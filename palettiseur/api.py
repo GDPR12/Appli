@@ -34,7 +34,19 @@ def configuration() -> dict:
         "versions_avion": [{"passagers_max": p, "palettes": n} for p, n in avion.VERSIONS],
         "exemples": EXEMPLES,
         "emballages": emballages().description(),
+        "memo": memo(),
     }
+
+
+def memo() -> dict:
+    """Mémos du bouton « Mémo » : le tableau IATA 9.3.A appliqué par le calcul (``data/iata_9_3_A.json``) et les codes
+    OACI des aéroports (``data/codes_oaci.json``)."""
+    with open(chemin_donnees("iata_9_3_A.json"), encoding="utf-8") as f:
+        iata = json.load(f)
+    with open(chemin_donnees("codes_oaci.json"), encoding="utf-8") as f:
+        oaci = json.load(f)
+    return {"iata": {"colonnes": iata["colonnes"], "incompatibilites": iata["incompatibilites"]},
+            "oaci": {"metropole": oaci["metropole"], "hors_metropole": oaci["hors_metropole"]}}
 
 
 EXEMPLES = [
@@ -43,7 +55,7 @@ EXEMPLES = [
                     "dangereuses (classes 9, 3 et 2.2)."},
     {"cle": "cdp", "titre": "CDP – 54 colis du notebook",
      "description": "Les 54 colis de la cellule 2 du notebook (numéros à 4 chiffres, DAT, catégories A et B) avec ses "
-                    "paramètres (CDP_8), sans le gabarit de la palette 8."},
+                    "paramètres (CDP_9), sans le gabarit de la palette 8."},
     {"cle": "iata", "titre": "Mixte – matières dangereuses, armement et BIPAL",
      "description": "Liste variée : classes IATA incompatibles, armement, fragiles et un colis de 3 m."},
 ]
@@ -187,13 +199,14 @@ def ajouter_colis(avions: list[dict], liste_colis: list[dict]) -> dict:
     resume = {"places": len(bilan["places"]), "nouvelles_palettes": len(bilan["nouvelles_palettes"]),
               "excedent": len(bilan["excedent"]), "non_places": len(bilan["non_places"]),
               "nouvel_avion": bilan["nouvel_avion"],
-              "detail": [{"colis": c.numero, "avion": j + 1, "palette": n, "mode": mode}
+              "detail": [{"colis": c.numero, "avion": j + 1, "palette": n, "mode": mode,
+                          "motif": bilan["motifs"].get(c.numero, "")}
                          for mode in ("places", "nouvelles_palettes", "excedent") for c, j, n in bilan[mode]]}
     return {"avions": sortie, "ajout": resume}
 
 
 # ---------------------------------------------------------------------------
-# Calcul en arrière-plan : le calcul peut durer plusieurs minutes (budget de 180 s par défaut), on le lance dans un
+# Calcul en arrière-plan : le calcul peut durer plusieurs minutes (budget de 240 s par défaut), on le lance dans un
 # fil et l'interface interroge son avancement.
 # ---------------------------------------------------------------------------
 
@@ -204,6 +217,8 @@ LIBELLES_PHASES = {
     "recentrage": "Phase 3 – recentrage",
     "tassement_horizontal": "Phase 4 – tassement horizontal",
     "tassement_3d": "Phase 4 – tassement 3D",
+    "tassement_collectif": "Phase 4 – translation des empilements",
+    "reprise_tassement": "Phase 4 – reprise du tassement",
     "verification_appuis": "Phase 4 – vérification des appuis",
     "resultat": "Mise en forme du résultat",
 }

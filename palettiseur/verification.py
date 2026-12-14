@@ -97,11 +97,12 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
     if pal.type.code == "TRIPAL" and len(pls) > 1:
         msgs.append(Message("erreur", "tripal", f"Palette {n} (TRIPAL) : {len(pls)} colis, alors qu'une TRIPAL ne porte que "
                             "l'objet qui l'exige.", n, [p.colis.numero for p in pls]))
-    # Destination : une seule par palette (CDP_8, si le regroupement par destination est activé)
-    destinations = sorted({p.colis.destination for p in pls})
+    # Destination : une seule par palette (CDP_9, si le regroupement par destination est activé). Un colis sans
+    # destination (ajouté sans recalcul) ne compte pas.
+    destinations = sorted({p.colis.destination for p in pls if p.colis.destination})
     if params.regrouper_par_destination and len(destinations) > 1:
         msgs.append(Message("erreur", "destination", f"Palette {n} : plusieurs destinations "
-                            f"({', '.join(d or 'non renseignée' for d in destinations)}) sur une même palette.", n))
+                            f"({', '.join(destinations)}) sur une même palette.", n))
     # Chevauchements
     for p, q in combinations(pls, 2):
         if se_chevauchent(p, q):
@@ -146,7 +147,7 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
 
 
 def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparation) -> list[Message]:
-    """Regroupement par DAT (notebook CDP_8) : préférence, signalée quand un groupe est réparti sur plusieurs palettes."""
+    """Regroupement par DAT (notebook CDP_9) : préférence, signalée quand un groupe est réparti sur plusieurs palettes."""
     if not params.regrouper_par_dat:
         return []
     placements = [(pal.numero, pl.colis) for pal in resultat.palettes for pl in pal.placements]
@@ -163,7 +164,7 @@ def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparati
             colis = [numero for liste in par_palette.values() for numero in liste]
             msgs.append(Message("avertissement", "dat_reparti",
                                 f"DAT {cle[1]} : réparti sur les palettes {', '.join(map(str, sorted(par_palette)))}. Le "
-                                "regroupement par DAT est une préférence (CDP_8) : le nombre de palettes et la priorité "
+                                "regroupement par DAT est une préférence (CDP_9) : le nombre de palettes et la priorité "
                                 "passent avant.", None, colis))
     return msgs
 

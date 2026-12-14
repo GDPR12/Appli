@@ -1,4 +1,4 @@
-"""Parité avec le notebook CDP_8 : on exécute les cellules du vrai notebook (``tests/reference/CDP_8.ipynb``) et on compare
+"""Parité avec le notebook CDP_9 : on exécute les cellules du vrai notebook (``tests/reference/CDP_9.ipynb``) et on compare
 son résultat à celui de l'application, avec les paramètres par défaut (ceux de la cellule 2).
 
 Le notebook étant déterministe tant que sa VND s'arrête d'elle-même (« aucune amélioration dans les recherches
@@ -19,15 +19,15 @@ from palettiseur.ressources import chemin_donnees
 from palettiseur.verification import verifier
 
 R = regles()
-NOTEBOOK = Path(__file__).parent / "reference" / "CDP_8.ipynb"
+NOTEBOOK = Path(__file__).parent / "reference" / "CDP_9.ipynb"
 
 
 @pytest.fixture(scope="module")
 def nb():
-    """Espace de noms où les cellules 2 à 42 du notebook ont été exécutées (données de la cellule 2 comprises)."""
+    """Espace de noms où les cellules 2 à 45 du notebook ont été exécutées (données de la cellule 2 comprises)."""
     cellules = ["".join(c["source"]) for c in json.load(open(NOTEBOOK, encoding="utf-8"))["cells"]]
     ns = {}
-    for i in range(1, 42):          # la cellule 1 installe Plotly, les cellules 43 à 47 affichent et lancent le calcul
+    for i in range(1, 45):          # la cellule 1 installe Plotly, les cellules 46 à 50 affichent et lancent le calcul
         exec(compile(cellules[i], f"cellule {i + 1}", "exec"), ns)
     return ns
 
@@ -57,7 +57,7 @@ def heuristique_app(ctx):
 
 def test_parametres_par_defaut_sont_ceux_de_la_cellule_2(nb):
     p = Parametres()
-    assert p.regrouper_par_dat is nb["regrouper_par_DAT"] and p.temps_limite == nb["temps_limite"] == 180
+    assert p.regrouper_par_dat is nb["regrouper_par_DAT"] and p.temps_limite == nb["temps_limite"] == 240
     assert p.regrouper_par_destination is nb["regrouper_par_destination"] and p.regrouper_par_priorite is nb["regrouper_par_priorite"]
     assert p.support_minimal == nb["support_minimal"] and p.marge_hauteur / 100 == pytest.approx(nb["marge_hauteur"])
     # aucune règle ajoutée par l'application : ni couloir ni lourd sur léger
@@ -100,9 +100,9 @@ def test_heuristique_identique_au_notebook(heuristiques):
     essais = lambda r: [(e["ordre"], e["plateformes"], e["palettes"], e["hauteur"], e["positions"]) for e in r["heuristique"]["essais"]]
     assert essais(res_app) == essais(res_nb)
     assert [(e["ordre"], e["palettes"], round(e["hauteur"], 2), e["positions"]) for e in res_nb["heuristique"]["essais"]] == [
-        (1, 2, 4.11, 55406), (2, 3, 6.68, 54512), (3, 3, 6.11, 54101), (4, 3, 6.68, 56765), (5, 4, 5.66, 60908),
-        (6, 2, 4.10, 56018)]                                  # le sixième essai (module 120 x 80) est celui de CDP_8
-    assert res_app["heuristique"]["ordre_retenu"] == res_nb["heuristique"]["ordre_retenu"] == 6
+        (1, 2, 2.84, 66753), (2, 2, 3.34, 62532), (3, 2, 3.37, 65090), (4, 2, 4.03, 61983), (5, 4, 6.97, 67059),
+        (6, 3, 3.74, 67382)]                                  # CDP_9 : le contact latéral fait retenir le premier essai
+    assert res_app["heuristique"]["ordre_retenu"] == res_nb["heuristique"]["ordre_retenu"] == 1
     assert res_app["heuristique"]["positions_testees"] == res_nb["heuristique"]["positions_testees"]
     assert instantane(res_app) == instantane(res_nb)         # chaque colis exactement à la même position
     assert len(res_nb["palettes"]) == 2 and sum(len(c["colis"]) for c in res_nb["palettes"]) == 54
@@ -115,7 +115,7 @@ def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, 
     lu = import_cargo.lire_fichier(chemin_donnees("exemple_cargo.xlsx"))
     lot = [Colis.depuis_dict(c) for c in lu["colis"]]
     assert {c.emballage for c in lot} >= {"carton", "fibre", "bois"}
-    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_8 ; le manifeste
+    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_9 ; le manifeste
     # ne porte ni la priorité ni le caractère gerbable : on reprend ceux du notebook (priorité 1, r = 1).
     for c in lot:
         if c.numero == "5725":
@@ -128,7 +128,8 @@ def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, 
 # --------------------------------------------------------------------------- fonctions du notebook reprises à l'identique
 
 def test_les_phases_deterministes_sont_les_memes_que_celles_du_notebook(nb, heuristiques):
-    """Recentrage, tassement 3D, vérification des appuis, indicateurs, score de la VND et contrôle indépendant, appliqués au même état."""
+    """Recentrage, tassement 3D, translation des empilements, reprise, vérification des appuis, indicateurs, score de la VND
+    et contrôle indépendant, appliqués au même état."""
     res_nb, _ = heuristiques
     nb["actualiser_chargement"](res_nb, nb["palettes"])
     mien = copy.deepcopy(res_nb)
@@ -136,9 +137,17 @@ def test_les_phases_deterministes_sont_les_memes_que_celles_du_notebook(nb, heur
         nb["recentrer_tas_rigidement"](res_nb, nb["palettes"])
         notebook_cdp.recentrer_tas_rigidement(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
-        nb["tasser_colis_vers_centre"](res_nb, nb["palettes"])            # tassement en trois dimensions de CDP_8
+        nb["tasser_colis_vers_centre"](res_nb, nb["palettes"])            # tassement en trois dimensions
         notebook_cdp.tasser_colis_vers_centre(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
+        nb["tasser_empilements_vers_centre"](res_nb, nb["palettes"], nb["colis"])     # translation collective (CDP_9)
+        notebook_cdp.tasser_empilements_vers_centre(mien, nb["palettes"], nb["colis"])
+        assert instantane(mien) == instantane(res_nb)
+        assert mien["tassement_collectif"]["historique"] == res_nb["tassement_collectif"]["historique"]
+        nb["reprendre_tassement_individuel"](res_nb, nb["palettes"])                   # reprise individuelle (CDP_9)
+        notebook_cdp.reprendre_tassement_individuel(mien, nb["palettes"])
+        assert instantane(mien) == instantane(res_nb)
+        assert notebook_cdp.contact_lateral_total(mien["palettes"]) == nb["contact_lateral_total"](res_nb["palettes"])
         assert notebook_cdp.verifier_maximisation_appuis(mien, nb["palettes"], nb["colis"])["colis"] == \
             nb["verifier_maximisation_appuis"](res_nb, nb["palettes"], nb["colis"])["colis"]
         assert notebook_cdp.calculer_indicateurs(mien, nb["palettes"]) == nb["calculer_indicateurs"](res_nb, nb["palettes"])
@@ -172,7 +181,8 @@ def test_pipeline_complet_identique_au_notebook(pipeline):
     assert instantane(sortie["resultat"]) == instantane(res_nb)
     assert sortie["resultat"]["nombre_palettes"] == res_nb["nombre_palettes"]
     assert [c["phase"] for c in sortie["controles"]] == [c["phase"] for c in res_nb["controles_independants"]]
-    assert [c["valide"] for c in sortie["controles"]] == [c["valide"] for c in res_nb["controles_independants"]] == [True] * 4
+    assert all(c["valide"] for c in sortie["controles"]) and all(c["valide"] for c in res_nb["controles_independants"])
+    assert {"tassement_collectif"} <= {c["phase"] for c in sortie["controles"]}
     assert len(sortie["resultat"]["vnd"]["historique"]) == len(res_nb["vnd"]["historique"]) >= 1     # la VND a bien amélioré
 
 
@@ -226,7 +236,7 @@ def test_les_regles_du_projet_s_ecartent_du_notebook_quand_on_les_active(nb, reg
 def test_un_seul_parametre_de_temps(nb):
     """``temps_limite`` est l'unique budget (celui de la VND du notebook) ; plus de budget propre au moteur rapide."""
     assert "duree_recherche" not in Parametres().vers_dict()
-    assert Parametres.depuis_dict({"duree_recherche": 3}).temps_limite == 180
+    assert Parametres.depuis_dict({"duree_recherche": 3}).temps_limite == 240
     lot, p = lot_cdp()
     p.temps_limite = 3
     res = opt.optimiser(lot[:12], p)
@@ -251,14 +261,14 @@ ACCROCHES = {
     23: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le chargement\n"
          "    if not chargement_iata_valide(objets, tolerance):\n        return False\n"
          "    return HOOKS.regles is None or HOOKS.regles(objets, palette)\n", "    return chargement_iata_valide(objets, tolerance)\n"),
-    32: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le chargement\n"
+    35: ("    # [APPLICATION] règles supplémentaires, évaluées seulement si le notebook accepte le chargement\n"
          "    if not chargement_iata_valide(objets, precision):\n        return False\n"
          "    return HOOKS.regles is None or HOOKS.regles(objets, palette)\n", "    return chargement_iata_valide(objets, precision)\n"),
 }
 
 
 def test_le_module_reprend_les_cellules_du_notebook_sans_modification():
-    """Chaque cellule de code du notebook (3 à 42, hors affichage) se retrouve dans ``notebook_cdp.py`` avec exactement le
+    """Chaque cellule de code du notebook (3 à 45, hors affichage) se retrouve dans ``notebook_cdp.py`` avec exactement le
     même arbre syntaxique, aux quatre accroches « [APPLICATION] » près."""
     import ast
     import re
@@ -266,10 +276,10 @@ def test_le_module_reprend_les_cellules_du_notebook_sans_modification():
     cellules = ["".join(c["source"]) for c in json.load(open(NOTEBOOK, encoding="utf-8"))["cells"]]
     source = Path(notebook_cdp.__file__).read_text(encoding="utf-8")
     source = source[:source.index("# Adaptation à l'application")]
-    morceaux = re.split(r"\n# =+\n# Notebook CDP_8, cellule (\d+) : [^\n]*\n# =+\n", source)
+    morceaux = re.split(r"\n# =+\n# Notebook CDP_9, cellule (\d+) : [^\n]*\n# =+\n", source)
     assert len(morceaux) % 2 == 1
     du_module = {int(morceaux[i]): morceaux[i + 1] for i in range(1, len(morceaux), 2)}
-    assert sorted(du_module) == [n for n in range(3, 43) if n != 25]            # la cellule 25 ne fait qu'afficher
+    assert sorted(du_module) == [n for n in range(3, 46) if n != 25]            # la cellule 25 ne fait qu'afficher
     for numero, texte in du_module.items():
         if numero in ACCROCHES:
             avec, sans = ACCROCHES[numero]

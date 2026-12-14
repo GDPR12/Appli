@@ -107,11 +107,11 @@ def test_parcours_complet(app):
     params = page.evaluate("window.palettiseur.etat.parametres")
     # l'exemple du notebook en reprend les paramètres : 274 x 224 cm sans couloir, ni règles propres à l'application
     assert params["reduction_couloir"] == 0 and params["palettes_identiques"] is True and "iata_au_bord" not in params
-    assert params["regrouper_par_dat"] is True and params["support_minimal"] == 0.8 and params["temps_limite"] == 180
+    assert params["regrouper_par_dat"] is True and params["support_minimal"] == 0.8 and params["temps_limite"] == 240
     assert params["longueur_palette"] == 224 and params["largeur_palette"] == 274 and params["axe_cotes"] == "x"
     assert params["gabarit_actif"] is False                                        # l'exemple du notebook n'a pas le gabarit
     assert params["masse_max_soute"] == 4536 and params["masse_max_rampe"] == 3000 and params["facteur_masse"] == 0
-    page.evaluate("window.palettiseur.etat.parametres.temps_limite = 12")           # budget de la VND (notebook : 180 s)
+    page.evaluate("window.palettiseur.etat.parametres.temps_limite = 12")           # budget de la VND (notebook : 240 s)
 
     # --- calcul : l'avancement s'affiche pendant le calcul, qui tourne en arrière-plan
     page.click("#btn-optimiser")
@@ -128,7 +128,7 @@ def test_parcours_complet(app):
     page.wait_for_function("window.palettiseur.etat.resultat !== null", timeout=120000)
     page.wait_for_function("!document.querySelector('#btn-optimiser').disabled", timeout=30000)
     res = page.evaluate("({n: window.palettiseur.etat.resultat.palettes.length, err: window.palettiseur.etat.resultat.verification.filter(m => m.niveau === 'erreur').length, moteur: window.palettiseur.etat.resultat.moteur, h: window.palettiseur.etat.resultat.palettes.map(p => Math.round(p.hauteur)).sort()})")
-    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # CDP_8 : 2 palettes dès l'heuristique
+    assert res["n"] in (2, 3) and res["err"] == 0 and res["moteur"] == "notebook"      # CDP_9 : 2 palettes dès l'heuristique
     assert page.is_hidden("#onglets-avions")                                          # un seul avion : pas d'onglets d'avions
     assert page.is_hidden("#chargement") and page.is_enabled("#btn-optimiser") and page.is_hidden("#bilan-perime")
 
@@ -744,6 +744,15 @@ def test_plusieurs_avions_et_ajout_sans_recalcul(app):
     apres = page.evaluate("window.palettiseur.etat.avions.map(a => a.palettes.map(p => p.placements.length))")
     assert sum(map(sum, apres)) == sum(map(sum, avant)) + 1 and [len(a) for a in apres] == [len(a) for a in avant]
     assert page.evaluate("window.palettiseur.etat.colis.length") == 7 and page.is_hidden("#bilan-perime")
+    # sans destination saisie (cas signalé) : il va aussi sur une palette existante, pas sur une nouvelle
+    assert page.get_attribute("#f-destination", "list") == "liste-oaci"
+    page.fill("#f-numero", "N-2"); page.fill("#f-longueur", "30"); page.fill("#f-largeur", "20"); page.fill("#f-hauteur", "20")
+    page.fill("#f-masse", "5"); page.fill("#f-destination", "")
+    page.click("#btn-ajouter-direct")
+    page.wait_for_function("window.palettiseur.etat.indexColis['N-2'] !== undefined", timeout=30000)
+    apres2 = page.evaluate("window.palettiseur.etat.avions.map(a => a.palettes.map(p => p.placements.length))")
+    assert sum(map(sum, apres2)) == sum(map(sum, apres)) + 1 and [len(a) for a in apres2] == [len(a) for a in avant]
+    assert "sur des palettes existantes" in page.inner_text("#notification")
 
     # un seul avion pour trois palettes : l'excédent fait proposer un avion de plus, aux caractéristiques de base
     page.evaluate("window.palettiseur.etat.colis = window.palettiseur.etat.colis.slice(0, 6)")
@@ -759,3 +768,24 @@ def test_plusieurs_avions_et_ajout_sans_recalcul(app):
     assert sum(p for p, _ in avions) == 3 and all(n == 0 for _, n in avions)
     assert erreurs_js == []
     page.evaluate("localStorage.clear()")
+
+
+def test_memo_separation_iata_et_codes_oaci(app):
+    """Bouton « Mémo » : tableau 9.3.A appliqué par le calcul et codes OACI, avec recherche."""
+    page, serveur = app
+    page.goto(serveur.url)
+    page.wait_for_function("window.palettiseur && window.palettiseur.etat.config")
+    page.click("#btn-memo")
+    page.wait_for_selector("#dlg-memo[open]")
+    assert page.locator("table.memo-iata td.x").count() == 34 and page.inner_text("table.memo-iata td.voir") == "Voir 9.3.2.2.5"
+    ligne_9 = page.locator("table.memo-iata tbody tr").nth(10).inner_text().split("\t")
+    assert ligne_9 == ["9 voir 9.3.2.1.3", "×", "×", "—", "×", "×", "—", "—", "×", "—", "—", "—"]
+    capturer(page, "memo", page.locator("#dlg-memo"))
+    page.click("#dlg-memo [data-memo='oaci']")
+    assert page.is_hidden("#memo-iata") and page.locator("table.memo-table-oaci tbody tr").count() == 47
+    page.fill("#memo-recherche", "evreux")
+    assert page.locator("table.memo-table-oaci tbody tr").all_inner_texts() == ["Évreux\tLFOE", "Aucun résultat"]
+    page.fill("#memo-recherche", "")
+    capturer(page, "memo_oaci", page.locator("#dlg-memo"))
+    page.click("#btn-memo-fermer")
+    assert page.is_hidden("#dlg-memo") and page.locator("#liste-oaci option").count() == 47

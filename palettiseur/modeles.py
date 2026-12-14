@@ -2,14 +2,14 @@
 
 Unités : centimètres pour les longueurs, kilogrammes pour les masses.
 
-Repère d'une palette : origine au coin de la zone utile, mêmes axes que le notebook CDP_8.
+Repère d'une palette : origine au coin de la zone utile, mêmes axes que le notebook CDP_9.
 
 - axe X : 2,74 m (« L » du notebook) ;
 - axe Y : 2,24 m (« W » du notebook ; 4,48 m pour une BIPAL, 6,72 m pour une TRIPAL) ;
 - axe Z : vers le haut.
 
 Côtés : les deux extrémités de l'axe ``axe_cotes`` sont le côté « gauche » (coordonnée minimale) et le côté « droite »
-(coordonnée maximale). Le notebook CDP_8 impose l'accès des colis IATA par ces faces « de largeur », c'est-à-dire sur
+(coordonnée maximale). Le notebook CDP_9 impose l'accès des colis IATA par ces faces « de largeur », c'est-à-dire sur
 l'axe X (valeur par défaut) : ils touchent l'une des deux pendant la construction. C'est aussi là que se trouve le
 couloir, quand on en demande un (``reduction_couloir``, 14 cm par côté dans le projet, 0 par défaut comme dans le
 notebook). L'axe Y peut être choisi à la place avec ``axe_cotes="y"`` : le problème est alors transposé.
@@ -74,8 +74,8 @@ class Colis:
     fragile: bool = False     # rien ne doit être posé dessus
     emballage: str = ""       # code de matière d'emballage (voir emballages.py), "" = non précisée
     reference: str = ""       # numéro de série complet (manifeste), affiché dans le détail du colis
-    dat: str = ""             # numéro de DAT complet (« Cargo Nat Ref 1 ») : regroupement souple (CDP_8)
-    priorite: int = 4         # 1 AOG, 2 immédiat, 3 urgent, 4 routine (``priorite`` du notebook CDP_8)
+    dat: str = ""             # numéro de DAT complet (« Cargo Nat Ref 1 ») : regroupement souple (CDP_9)
+    priorite: int = 4         # 1 AOG, 2 immédiat, 3 urgent, 4 routine (``priorite`` du notebook CDP_9)
     destination: str = ""     # destination (colonne « Arrival ») : une seule par palette si le regroupement est activé
     non_gerbable: bool = False  # le colis reste debout (r = 1 du notebook) ; sinon il peut être couché (r = 0)
     munition: bool = False    # chargée en dernier : au sol ou sur des munitions, rien d'autre au-dessus, sur un bord
@@ -302,7 +302,7 @@ class Parametres:
     regrouper_par_destination: bool = True  # ``regrouper_par_destination`` : une seule destination par palette
     regrouper_par_priorite: bool = True  # ``regrouper_par_priorite`` : favoriser les mêmes priorités sur une palette
     regrouper_par_dat: bool = True       # ``regrouper_par_DAT`` : favoriser les mêmes DAT, après les priorités
-    temps_limite: float = 180.0          # secondes : ``temps_limite``, budget commun ; chaque phase peut l'utiliser en entier
+    temps_limite: float = 240.0          # secondes : ``temps_limite``, budget commun ; chaque phase peut l'utiliser en entier
     support_minimal: float = 0.80        # ``support_minimal`` : part de la base qui doit reposer sur quelque chose
     marge_hauteur: float = 5.0           # cm : ``marge_hauteur`` (0,05 m), écart maximal de base du cinquième essai
 
@@ -334,7 +334,7 @@ class Parametres:
 
     # ---- Règles propres à l'application (désactivées par défaut : le notebook ne les connaît pas) -----------------
     reduction_couloir: float = 0.0       # cm laissés libres de chaque côté (14 dans le projet) ; 0 = pas de couloir
-    axe_cotes: str = "x"                 # axe des côtés (couloir et accès IATA) : "x" (274 cm) comme le notebook CDP_8, ou "y"
+    axe_cotes: str = "x"                 # axe des côtés (couloir et accès IATA) : "x" (274 cm) comme le notebook CDP_9, ou "y"
     facteur_masse: float = 0.0           # un colis posé doit avoir masse <= facteur x masse du support ; 0 = pas de règle
     autoriser_bipal: bool = True         # formats pour les colis plus grands qu'une palette (hors notebook)
     autoriser_tripal: bool = True

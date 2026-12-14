@@ -49,7 +49,7 @@ def test_configuration():
     assert cfg["parametres"]["longueur_palette"] == 224
     # valeurs par défaut = cellule 2 du notebook ; règles du projet désactivées
     p = cfg["parametres"]
-    assert (p["temps_limite"], p["support_minimal"], p["marge_hauteur"], p["regrouper_par_dat"]) == (180, 0.8, 5, True)
+    assert (p["temps_limite"], p["support_minimal"], p["marge_hauteur"], p["regrouper_par_dat"]) == (240, 0.8, 5, True)
     assert (p["masse_max_soute"], p["masse_max_rampe"], p["hauteur_max"]) == (4536, 3000, 254)
     assert (p["positions_soute"], p["positions_rampe"], p["emplacements_indisponibles"]) == (7, 2, [])
     assert (p["reduction_couloir"], p["facteur_masse"], p["palettes_identiques"], p["emplacements_modifies"]) == (0, 0, True, {})
@@ -61,7 +61,7 @@ def test_configuration():
     assert "moteurs" not in cfg and "couleurs_carte" not in cfg                    # une seule méthode : celle du notebook
     assert cfg["parametres"]["support_minimal"] == 0.8
     assert cfg["parametres"]["regrouper_par_dat"] is True and cfg["parametres"]["marge_hauteur"] == 5
-    assert cfg["parametres"]["temps_limite"] == 180
+    assert cfg["parametres"]["temps_limite"] == 240
     # catégories A et B de CDP_7 : plus d'accès imposé, seulement l'incompatibilité entre elles
     assert next(c for c in cfg["classes"] if c["code"] == "ARME")["visible"] is False
     assert next(c for c in cfg["classes"] if c["code"] == "ARME")["iata"] is False

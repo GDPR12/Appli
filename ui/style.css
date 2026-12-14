@@ -379,3 +379,25 @@ dialog#dlg-avions { max-width: 1100px; }
 .grille-reglages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: end; }
 .grille-reglages.gabarit { grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); background: #fdf3e7; border-radius: 6px; padding: 6px 8px 0; margin-top: 4px; }
 @media (max-width: 900px) { .grille-reglages, .grille-reglages.gabarit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---- Mémo : séparation des IATA et codes OACI ---- */
+dialog#dlg-memo { max-width: 980px; }
+.onglets-memo { padding: 0; margin-bottom: 12px; }
+.memo-page h3 { margin: 4px 0 10px; font-size: 15px; }
+.memo-page h3 small { font-weight: 400; color: var(--texte-doux); }
+table.memo-iata { border-collapse: collapse; font-size: 13px; margin: 0 auto; }
+table.memo-iata th, table.memo-iata td { border: 1px solid #9aa4b2; padding: 5px 8px; text-align: center; min-width: 46px; }
+table.memo-iata thead th { background: #e7ecf3; font-weight: 600; }
+table.memo-iata tbody th { background: #f3f5f8; text-align: left; white-space: nowrap; }
+table.memo-iata td.x { background: #fde2e1; color: var(--danger); font-weight: 700; font-size: 15px; }
+table.memo-iata td.libre { color: #8a94a3; }
+table.memo-iata td.voir { background: #fff4d6; font-size: 11px; white-space: nowrap; }
+table.memo-iata tbody tr:hover th, table.memo-iata tbody tr:hover td { outline: 1px solid var(--primaire); }
+.memo-notes { margin: 12px 0 4px; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.memo-recherche { display: flex; flex-direction: column; gap: 4px; max-width: 360px; margin-bottom: 12px; font-size: 13px; }
+.memo-oaci { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; align-items: start; }
+table.memo-table-oaci { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.memo-table-oaci th { text-align: left; background: #e7ecf3; padding: 5px 8px; }
+table.memo-table-oaci td { padding: 4px 8px; border-bottom: 1px solid var(--bordure); }
+table.memo-table-oaci tbody tr:nth-child(odd) td { background: #f6f8fa; }
+table.memo-table-oaci td.code { font-family: Consolas, "Courier New", monospace; font-weight: 700; letter-spacing: .5px; }

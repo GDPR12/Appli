@@ -1,4 +1,4 @@
-"""Groupes de construction par destination, priorité et DAT (``partition_DAT`` du notebook ``CDP_8``).
+"""Groupes de construction par destination, priorité et DAT (``partition_DAT`` du notebook ``CDP_9``).
 
 Les colis d'un même DAT, de même destination et de même priorité (quand ces regroupements sont activés) forment un
 groupe, divisé en sous-groupes compatibles si leurs classes sont incompatibles, par une coloration gloutonne du graphe

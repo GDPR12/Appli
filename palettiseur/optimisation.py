@@ -1,4 +1,4 @@
-"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_8``.
+"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_9``.
 
 Méthode d'optimisation
 ----------------------
@@ -200,7 +200,7 @@ def _iata_ok(boites: list[_Boite], params: Parametres, t: TypePalette, nouveau: 
 
 
 def _destination_refusee(ch: _Chargement, colis: Colis, params: Parametres) -> bool:
-    """Une seule destination par palette quand ``regrouper_par_destination`` est activé (contrainte de CDP_8)."""
+    """Une seule destination par palette quand ``regrouper_par_destination`` est activé (contrainte de CDP_9)."""
     return params.regrouper_par_destination and any(b.colis.destination != colis.destination for b in ch.boites)
 
 
@@ -1137,13 +1137,14 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
               regles: ReglesSeparation | None = None, progression=None) -> Resultat:
     """Confectionne les palettes.
 
-    Méthode du notebook CDP_8 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
+    Méthode du notebook CDP_9 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
     lettre, avec les règles optionnelles de l'application. Le moteur de relais de l'application ne la remplace que
     quand le notebook ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le
     signale.
 
     ``progression(phase, budget)`` : fonction facultative, appelée au début de chaque phase (``heuristique``, ``vnd``,
-    ``recentrage``, ``tassement_3d``, ``verification_appuis``) avec le budget de la phase en secondes (ou ``None``).
+    ``recentrage``, ``tassement_3d``, ``tassement_collectif``, ``reprise_tassement``, ``verification_appuis``) avec le
+    budget de la phase en secondes (ou ``None``).
     """
     params = params or Parametres()
     regles = regles or regles_par_defaut()
@@ -1190,8 +1191,8 @@ def _resume_statistiques(stats: dict) -> str:
 
 def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, note: str = "",
                         progression=None) -> Resultat:
-    """Pipeline de CDP_8 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, vérification des
-    appuis. ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
+    """Pipeline de CDP_9 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, translation
+    collective des empilements et reprise individuelle, vérification des appuis. ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
     sortie = nb.executer(max(0.2, params.temps_limite), progression=progression)
     res, etapes_nb, temps, controles = sortie["resultat"], sortie["etapes"], sortie["temps"], sortie["controles"]
     chs = {nom: nb.vers_chargements(e) for nom, e in etapes_nb.items() if e.get("palettes")}
@@ -1240,12 +1241,20 @@ def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, 
                                    "Translation rigide de chaque tas vers le centre de la palette, sans changer ses "
                                    "contacts.", chs["apres_recentrage"]))
     local = res.get("tassement_local", {})
+    collectif = res.get("tassement_collectif", {})
     appuis = res.get("verification_appuis", {})
+    from . import notebook_cdp
+    contact = notebook_cdp.contact_lateral_total(res.get("palettes", []))
     journal.append(_entree_journal(
-        4, "Tassement 3D", temps.get("tassement_3d", 0.0),
-        f"{local.get('nombre_passages', 0)} passage(s), {local.get('mouvements', 0)} déplacement(s) dont "
+        4, "Tassement 3D et empilements", sum(temps.get(k, 0.0) for k in ("tassement_3d", "tassement_collectif",
+                                                                         "reprise_tassement")),
+        f"{local.get('nombre_passages', 0)} passage(s), {local.get('mouvements', 0)} déplacement(s) individuel(s) dont "
         f"{local.get('descentes', 0)} descente(s) et {local.get('montees', 0)} montée(s), {local.get('deplacement_total', 0.0):.3f} m "
-        f"cumulés ; la hauteur d'une palette n'augmente jamais et le tas est recentré à la fin. Vérification des appuis "
+        f"cumulés ; la hauteur d'une palette n'augmente jamais et le tas est recentré à la fin. Empilements "
+        f"({temps.get('tassement_collectif', 0.0):.2f} s) : {collectif.get('mouvements', 0)} translation(s) collective(s), "
+        f"{collectif.get('colis_deplaces', 0)} colis distinct(s) déplacé(s)"
+        + (" ; un passage individuel supplémentaire a suivi" if local.get("reprise_apres_collectif") else "")
+        + f". Contact latéral entre colis : {contact:.3f} m². Vérification des appuis "
         f"({appuis.get('duree', 0.0):.2f} s) : {appuis.get('complets', 0)} colis à 100 %, {appuis.get('sans_gain_trouve', 0)} "
         f"appuis partiels sans gain trouvé, {appuis.get('ameliorables', 0)} encore améliorables. Résultat final : "
         f"{len(chs['finale'])} palette(s), hauteur globale {max((c.hauteur for c in chs['finale']), default=0.0):.1f} cm, "
@@ -1263,7 +1272,8 @@ def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, 
               _vers_palettes(chs["apres_vnd"])),
         Etape("apres_recentrage", "4 – Après le recentrage", "Après la translation rigide de chaque tas vers le centre.",
               _vers_palettes(chs["apres_recentrage"])),
-        Etape("finale", "5 – Solution finale", "Après le tassement 3D.", _vers_palettes(chs["finale"]))]
+        Etape("finale", "5 – Solution finale", "Après le tassement 3D et la translation des empilements.",
+              _vers_palettes(chs["finale"]))]
     for e in etapes:
         attribuer_emplacements(e.palettes, params)
     return Resultat(etapes[-1].palettes, non_places, params, perf_counter() - debut, len(heuristique["essais"]),

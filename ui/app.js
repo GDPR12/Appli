@@ -270,7 +270,7 @@ function afficherListe() {
       <td class="c-case"><input type="checkbox" data-champ="non_gerbable" aria-label="Non gerbable" title="Non gerbable : le colis reste debout"${c.non_gerbable ? ' checked' : ''}></td>
       <td class="c-case"><input type="checkbox" data-champ="munition" aria-label="Munition" title="Munition : chargée en dernier, au sol sur un bord"${c.munition ? ' checked' : ''}></td>
       <td class="c-prio"><select class="edit" data-champ="priorite" aria-label="Priorité" title="${libellePriorite(c.priorite)}">${optionsPriorite(c.priorite, true)}</select></td>
-      <td class="c-dest"><input class="edit" type="text" data-champ="destination" value="${echapper(c.destination || '')}" placeholder="—" aria-label="Destination" title="Destination"></td>
+      <td class="c-dest"><input class="edit" type="text" data-champ="destination" list="liste-oaci" value="${echapper(c.destination || '')}" placeholder="—" aria-label="Destination" title="${echapper(c.destination ? libelleDestination(c.destination) : 'Destination')}"></td>
       <td class="c-dat"><input class="edit" type="text" data-champ="dat" value="${echapper(c.dat || '')}" placeholder="—" aria-label="DAT" title="DAT"></td>
       <td class="c-palette">${palTxt}</td>
       <td class="actions-ligne"><button class="lien" data-action="editer" title="Modifier tous les champs (commentaire, emballage…)">✎</button><button class="lien danger" data-action="supprimer" title="Supprimer">🗑</button></td>`;
@@ -873,7 +873,7 @@ function afficherBilan() {
     ligne(`Passagers (${b.passagers})`, `${nombre(b.masse_passagers)} kg`),
     ligne('Hauteur globale', `${nombre(b.hauteur_globale)} cm`),
     ligne('Somme des hauteurs', `${nombre(b.somme_hauteurs)} cm`),
-    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_8' : 'moteur de relais (hors notebook)'}`),
+    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_9' : 'moteur de relais (hors notebook)'}`),
   ].join('');
   if (etat.avions.length > 1) {
     const total = (f) => etat.avions.reduce((s, a) => s + f(a), 0);
@@ -969,7 +969,7 @@ function afficherInfoPalette(numero) {
     <dt>Colis</dt><dd>${p.nombre_colis}</dd>
     ${p.gabarit ? `<dt>Gabarit (palette 8)</dt><dd>avant vide sur ${nombre(p.gabarit.vide)} cm, puis ${nombre(p.gabarit.hauteur)} cm de haut au plus sur ${nombre(p.gabarit.zone_basse)} cm</dd>` : ''}
     <dt>Classes présentes</dt><dd class="chips">${chips}</dd>
-    <dt>Destination</dt><dd>${destinations.map((d) => echapper(d || 'non renseignée')).join(', ')}</dd>
+    <dt>Destination</dt><dd>${destinations.map((d) => echapper(d ? libelleDestination(d) : 'non renseignée')).join(', ')}</dd>
     <dt>Priorités</dt><dd>${prios.map(libellePriorite).join(', ')}${munitions ? ` · <strong>${munitions} munition(s)</strong>` : ''}</dd>
   </dl></div>
   <h3 class="titre-contenu">Contenu, du bas vers le haut</h3>
@@ -1152,7 +1152,7 @@ function ouvrirImport(nom, colis, resumeHtml) {
   importEnAttente = { nom, colis };
   $('#contenu-import').innerHTML = resumeHtml + `<div class="pour-tous">Pour tous les colis :
       <label>Priorité<select id="tous-priorite"><option value="">—</option>${optionsPriorite(0)}</select></label>
-      <label>Destination<input type="text" id="tous-destination" placeholder="—"></label>
+      <label>Destination<input type="text" id="tous-destination" list="liste-oaci" placeholder="—"></label>
       <button type="button" class="secondaire petit" id="btn-tous-appliquer">Appliquer</button></div>`;
   $('#tous-priorite').value = '';
   $('#btn-tous-appliquer').addEventListener('click', () => {
@@ -1175,14 +1175,14 @@ function afficherTableImport() {
   const optionsEmb = (courant) => (etat.config.emballages || []).map((e) => `<option value="${echapper(e.code)}"${e.code === (courant || '') ? ' selected' : ''}>${echapper(e.code ? libelleEmballageCourt(e.code) : '—')}</option>`).join('');
   const nb = (i, champ, v, pas) => `<td><input class="edit nb" type="number" data-i="${i}" data-champ="${champ}" value="${v}" step="${pas}" min="0"></td>`;
   const cb = (i, champ, v) => `<td class="c-case"><input type="checkbox" data-i="${i}" data-champ="${champ}"${v ? ' checked' : ''}></td>`;
-  const tx = (i, champ, v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}><input class="edit" type="text" data-i="${i}" data-champ="${champ}" value="${echapper(v || '')}"></td>`;
+  const tx = (i, champ, v, cls = '', liste = '') => `<td${cls ? ` class="${cls}"` : ''}><input class="edit" type="text" data-i="${i}" data-champ="${champ}"${liste ? ` list="${liste}"` : ''} value="${echapper(v || '')}"></td>`;
   $('#table-import tbody').innerHTML = liste.map((c, i) => `<tr>
       ${tx(i, 'numero', c.numero, 'c-num')}${nb(i, 'quantite', c.quantite || 1, 1)}${nb(i, 'longueur', c.longueur, 0.5)}${nb(i, 'largeur', c.largeur, 0.5)}${nb(i, 'hauteur', c.hauteur, 0.5)}${nb(i, 'masse', c.masse, 0.1)}
       <td><select class="edit" data-i="${i}" data-champ="classe">${etat.config.classes.map((cl) => `<option value="${echapper(cl.code)}"${cl.code === (c.classe || '') ? ' selected' : ''}>${echapper(cl.code || 'Neutre')}</option>`).join('')}</select></td>
       <td><select class="edit" data-i="${i}" data-champ="emballage">${optionsEmb(c.emballage)}</select></td>
       ${cb(i, 'fragile', c.fragile)}${cb(i, 'non_gerbable', c.non_gerbable)}${cb(i, 'munition', c.munition)}
       <td><select class="edit" data-i="${i}" data-champ="priorite">${optionsPriorite(c.priorite)}</select></td>
-      ${tx(i, 'destination', c.destination)}${tx(i, 'dat', c.dat, 'c-dat')}${tx(i, 'commentaire', c.commentaire, 'c-commentaire')}
+      ${tx(i, 'destination', c.destination, '', 'liste-oaci')}${tx(i, 'dat', c.dat, 'c-dat')}${tx(i, 'commentaire', c.commentaire, 'c-commentaire')}
       <td><button type="button" class="lien danger" data-supprimer="${i}" title="Retirer ce colis de l'import">🗑</button></td></tr>`).join('');
   const total = liste.reduce((s, c) => s + (c.quantite || 1), 0);
   $('#compte-import').textContent = total === liste.length ? `${liste.length} colis` : `${liste.length} lignes, ${total} colis`;
@@ -1265,7 +1265,10 @@ async function placerSansRecalcul(nouveaux) {
     const a = rep.ajout;
     const morceaux = [a.places ? `${a.places} sur des palettes existantes` : '', a.nouvelles_palettes ? `${a.nouvelles_palettes} sur de nouvelles palettes` : '',
       a.excedent ? `${a.excedent} sur une palette sans emplacement` : '', a.non_places ? `${a.non_places} impossible(s) à palettiser` : ''].filter(Boolean);
-    notifier(`Colis ajoutés sans recalcul : ${morceaux.join(', ')}.`, a.excedent > 0 || a.non_places > 0);
+    // Pour chaque colis qui n'a pas trouvé de place sur une palette existante : la raison.
+    const raisons = (a.detail || []).filter((d) => d.mode !== 'places' && d.motif).map((d) => `${echapper(d.colis)} : ${echapper(d.motif)}`);
+    notifier(`Colis ajoutés sans recalcul : ${morceaux.join(', ')}.` + (raisons.length ? `<br>${raisons.join('<br>')}` : ''),
+      a.excedent > 0 || a.non_places > 0, raisons.length > 0);
     if (a.nouvel_avion && confirm(`${a.excedent} colis n'ont pas de place dans les avions calculés : il faudrait un avion de plus.\nRelancer l'optimisation complète ?`)) {
       setTimeout(optimiser, 0);
     }
@@ -1373,6 +1376,66 @@ function ouvrirFiche() {
   $('#dlg-fiche').showModal();
 }
 
+// ---------------------------------------------------------------- mémo
+// Libellés des lignes et colonnes du tableau 9.3.A, comme sur le tableau imprimé.
+const MEMO_COLONNES_IATA = { '1': '1 excl. 1.4S', '2.2/2.3': '2.2, 2.3', '9': '9 voir 9.3.2.1.3' };
+const MEMO_LIGNES_IATA = { '1': '1 excluant 1.4S', '2.2/2.3': '2.2, 2.3', '9': '9 voir 9.3.2.1.3' };
+function aeroports() {
+  const o = etat.config?.memo?.oaci || {};
+  return [...(o.metropole || []), ...(o.hors_metropole || [])];
+}
+/** « DIAP · Abidjan » si le code OACI est connu, sinon le texte saisi. */
+function libelleDestination(code) {
+  const a = aeroports().find((x) => x.code === String(code).trim().toUpperCase());
+  return a ? `${a.code} · ${a.nom}` : code;
+}
+function sansAccents(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+function afficherMemoIata() {
+  const m = etat.config.memo.iata;
+  const cols = m.colonnes;
+  const tete = cols.map((c) => `<th scope="col">${echapper(MEMO_COLONNES_IATA[c] || c)}</th>`).join('');
+  const lignes = cols.map((r) => `<tr><th scope="row">${echapper(MEMO_LIGNES_IATA[r] || r)}</th>${cols.map((c) => {
+    if (r === '1' && c === '1') return '<td class="voir">Voir 9.3.2.2.5</td>';
+    const x = (m.incompatibilites[r] || []).includes(c);
+    return `<td class="${x ? 'x' : 'libre'}" title="${echapper(`${MEMO_LIGNES_IATA[r] || r} et ${MEMO_COLONNES_IATA[c] || c} : ${x ? 'séparation exigée' : 'pas de séparation'}`)}">${x ? '×' : '—'}</td>`;
+  }).join('')}</tr>`).join('');
+  $('#memo-iata').innerHTML = `<h3>Tableau 9.3.A · Séparation entre colis (9.3.2)</h3>
+    <div class="table-defilante"><table class="memo-iata"><thead><tr><th scope="col">Étiquette de danger</th>${tete}</tr></thead><tbody>${lignes}</tbody></table></div>
+    <ul class="memo-notes">
+      <li><b>×</b> : les colis portant ces deux étiquettes ne doivent pas être chargés l'un contre l'autre. L'application ne les met jamais sur la même palette.</li>
+      <li><b>—</b> : pas de séparation exigée.</li>
+      <li>Les explosifs 1.4S ne sont pas dans le tableau : aucune séparation exigée.</li>
+      <li>Règle du projet, hors tableau : une arme et sa pièce de sécurité voyagent sur des palettes différentes.</li>
+    </ul>
+    <p class="aide">Ce tableau est celui que le calcul applique (fichier data/iata_9_3_A.json).</p>`;
+}
+function afficherMemoOaci() {
+  const o = etat.config.memo.oaci;
+  const filtre = sansAccents($('#memo-recherche').value.trim());
+  const table = (titre, liste) => {
+    const vus = liste.filter((a) => !filtre || sansAccents(a.nom).includes(filtre) || sansAccents(a.code).includes(filtre));
+    return `<div><h3>${titre} <small>${vus.length} / ${liste.length}</small></h3><table class="memo-table-oaci"><thead><tr><th>Aéroport</th><th>Code OACI</th></tr></thead>
+      <tbody>${vus.map((a) => `<tr><td>${echapper(a.nom)}</td><td class="code">${echapper(a.code)}</td></tr>`).join('') || '<tr><td colspan="2" class="aide">Aucun résultat</td></tr>'}</tbody></table></div>`;
+  };
+  $('#memo-oaci-tables').innerHTML = table('En métropole', o.metropole) + table('Hors métropole', o.hors_metropole);
+}
+function pageMemo(page) {
+  for (const b of document.querySelectorAll('#dlg-memo [data-memo]')) {
+    b.classList.toggle('actif', b.dataset.memo === page);
+    b.setAttribute('aria-selected', b.dataset.memo === page);
+  }
+  $('#memo-iata').hidden = page !== 'iata';
+  $('#memo-oaci').hidden = page !== 'oaci';
+}
+function ouvrirMemo(page = 'iata') {
+  afficherMemoIata();
+  afficherMemoOaci();
+  pageMemo(page);
+  $('#dlg-memo').showModal();
+}
+
 // ---------------------------------------------------------------- initialisation
 async function initialiser() {
   etat.config = await api('/api/config');
@@ -1386,6 +1449,8 @@ async function initialiser() {
     o.value = c.code; o.textContent = c.libelle;
     sel.appendChild(o);
   }
+  // Suggestions de destination : les codes OACI du mémo
+  $('#liste-oaci').innerHTML = aeroports().map((a) => `<option value="${echapper(a.code)}">${echapper(a.nom)}</option>`).join('');
   const selEmb = $('#f-emballage');
   for (const e of etat.config.emballages) {
     const o = document.createElement('option');
@@ -1500,6 +1565,10 @@ async function initialiser() {
 
   // Paramètres
   $('#btn-parametres').addEventListener('click', ouvrirParametres);
+  $('#btn-memo').addEventListener('click', () => ouvrirMemo());
+  $('#btn-memo-fermer').addEventListener('click', () => $('#dlg-memo').close());
+  for (const b of document.querySelectorAll('#dlg-memo [data-memo]')) b.addEventListener('click', () => pageMemo(b.dataset.memo));
+  $('#memo-recherche').addEventListener('input', afficherMemoOaci);
   $('#btn-params-annuler').addEventListener('click', () => $('#dlg-parametres').close());
   $('#btn-params-defaut').addEventListener('click', () => { etat.parametres = { ...etat.config.parametres }; ouvrirParametres(); });
   $('#btn-regles-projet').addEventListener('click', appliquerReglesProjet);
@@ -1531,7 +1600,7 @@ async function initialiser() {
   });
 
   // Accès pour les tests automatisés
-  window.palettiseur = { etat, optimiser, selectionnerColis, changerAvion, placerSansRecalcul, vue: () => vue };
+  window.palettiseur = { etat, optimiser, selectionnerColis, changerAvion, placerSansRecalcul, ouvrirMemo, vue: () => vue };
 }
 
 initialiser().catch((e) => { console.error(e); notifier('Initialisation impossible : ' + e.message, true); });
