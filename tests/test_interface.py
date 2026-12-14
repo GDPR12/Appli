@@ -164,7 +164,7 @@ def test_parcours_complet(app):
     assert page.evaluate("window.palettiseur.etat.etape") == "heuristique"
     assert "heuristique" in page.inner_text("#qualite-etape").lower()                    # le tableau suit l'étape affichée
     assert page.locator("#table-qualite thead th[data-palette]").count() == len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
-    assert page.locator("button.onglet").count() == 1 + len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
+    assert page.locator("#onglets button.onglet").count() == 1 + len(page.evaluate("window.palettiseur.etat.resultat.etapes[0].palettes"))
     capture("etape_heuristique")
     page.click("button.etape >> nth=2")
     assert page.evaluate("window.palettiseur.etat.etape") == "apres_vnd"
