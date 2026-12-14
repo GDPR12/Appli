@@ -65,20 +65,22 @@ function el(nom, attrs = {}, texte = null) {
 export function dessinerPlanSoute(conteneur, emplacements, { surClic = null, titre = '', compact = false } = {}) {
   const nSoute = emplacements.filter((e) => e.zone === 'soute').length;
   const L = 78, H = 92, ESPACE = 8, X0 = 92;                 // un emplacement : 78 x 92 (le sens de l'avion est horizontal)
-  const largeur = X0 + emplacements.length * (L + ESPACE) + 40;
+  const AXE = 94;                                            // axe du fuselage (y = 24 à 164) : la rangée y est centrée
+  // Même marge de 8 après la dernière palette qu'avant la première : la rangée est centrée dans la partie droite du fuselage.
+  const largeur = X0 + emplacements.length * (L + ESPACE) - ESPACE + 16;
   const svg = el('svg', { viewBox: `0 0 ${largeur} 188`, class: 'plan-soute' + (compact ? ' compact' : ''), role: 'group',
     'aria-label': titre || 'Plan de la soute et de la rampe' });
   // Fuselage et rampe
   const xRampe = X0 + nSoute * (L + ESPACE) - ESPACE / 2;
   const droite = largeur - 8;
   svg.appendChild(el('path', { class: 'fuselage',
-    d: `M 8 94 Q 10 24 ${X0 - 8} 24 L ${xRampe} 24 L ${droite} 38 L ${droite} 150 L ${xRampe} 164 L ${X0 - 8} 164 Q 10 164 8 94 Z` }));
+    d: `M 8 ${AXE} Q 10 24 ${X0 - 8} 24 L ${xRampe} 24 L ${droite} 38 L ${droite} 150 L ${xRampe} 164 L ${X0 - 8} 164 Q 10 164 8 ${AXE} Z` }));
   svg.appendChild(el('path', { class: 'bande-rampe', d: `M ${xRampe} 24 L ${droite} 38 L ${droite} 150 L ${xRampe} 164 Z` }));
   svg.appendChild(el('text', { class: 'legende-plan', x: 44, y: 98, 'text-anchor': 'middle' }, 'AVANT'));
   svg.appendChild(el('text', { class: 'legende-plan', x: (xRampe + droite) / 2, y: 182, 'text-anchor': 'middle' }, 'RAMPE'));
   svg.appendChild(el('text', { class: 'legende-plan', x: X0 + (nSoute * (L + ESPACE)) / 2, y: 182, 'text-anchor': 'middle' }, 'SOUTE'));
   emplacements.forEach((e, k) => {
-    const x = X0 + k * (L + ESPACE), y = 36;
+    const x = X0 + k * (L + ESPACE), y = AXE - H / 2;
     const g = el('g', { class: `emplacement ${e.palette ? 'occupe' : e.etat} ${e.zone}${e.modifie ? ' modifie' : ''}`, 'data-numero': e.numero,
       transform: `translate(${x} ${y})` });
     const libelle = e.palette
