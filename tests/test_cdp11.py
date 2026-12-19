@@ -186,3 +186,13 @@ def test_retrait_en_arriere_plan():
     assert e["etat"] == "termine", e.get("erreur")
     assert e["resultat"]["retrait"]["retires"] == 1
     assert sum(len(p["placements"]) for p in e["resultat"]["avions"][0]["palettes"]) == 5
+
+
+def test_le_moteur_de_relais_respecte_les_caracteristiques_propres_des_emplacements():
+    """Quand le notebook ne trouve aucun placement conforme, le moteur de relais prend le relais : une palette ne va que
+    sur un emplacement dont elle respecte la charge (ici l'emplacement 1, réglé à 900 kg, reste libre)."""
+    p = Parametres(temps_limite=1, palettes_identiques=False, emplacements_modifies={"1": {"masse_max": 900}})
+    res = opt.optimiser([Colis(f"A-{i + 1}", 100, 100, 100, 400) for i in range(12)], p)
+    assert all(pal.masse <= p.type_emplacement(pal.emplacements[0]).masse_max for pal in res.palettes)
+    assert 1 not in [n for pal in res.palettes for n in pal.emplacements] and not res.non_places
+    assert erreurs(res) == []

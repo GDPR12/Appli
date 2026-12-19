@@ -89,8 +89,11 @@ def test_colis_trop_lourd():
 
 
 def test_capacite_masse_palette():
-    colis = [Colis(f"b{i}", 100, 100, 50, 1000) for i in range(9)]  # 9 t : au moins 3 palettes 10k (4 406 kg net)
-    r = optimiser(colis, Parametres(moteur="heuristique", temps_limite=0.5, autoriser_bipal=False, autoriser_tripal=False))
+    colis = [Colis(f"b{i}", 100, 100, 50, 1000) for i in range(9)]  # 9 t : au moins 3 palettes 10k (4 536 kg)
+    # Sans regroupement par priorité : la borne de CDP_11 pour ce groupe vaut ceil(9000 / 4536) = 2 palettes, alors qu'il
+    # en faut 3 ; le regroupement n'étant jamais relâché, le 9e colis resterait non placé (voir test_cdp11.py).
+    r = optimiser(colis, Parametres(moteur="heuristique", temps_limite=0.5, autoriser_bipal=False, autoriser_tripal=False,
+                                    regrouper_par_priorite=False))
     assert all(p.masse <= p.type.masse_max for p in r.palettes)
     assert len(r.palettes) >= 3
     assert erreurs(r) == []

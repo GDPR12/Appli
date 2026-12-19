@@ -41,6 +41,14 @@ def attribuer_emplacements(palettes: list, params: Parametres, sans_gabarit: boo
     for pal in palettes:
         if pal.emplacements:
             continue
+        if pal.type.positions == 1:
+            # Premier emplacement libre de sa zone où son chargement tient : avec des palettes aux caractéristiques
+            # propres, un emplacement plus faible (charge, hauteur, emprise) est laissé à une palette qui y tient.
+            n = next((n for n in libres[pal.zone] if _tient_sur(pal, n, params)), None)
+            if n is not None:
+                libres[pal.zone].remove(n)
+                _poser(pal, n, params)
+            continue
         for _ in range(pal.type.positions):
             if libres[pal.zone]:
                 pal.emplacements.append(libres[pal.zone].pop(0))

@@ -367,7 +367,7 @@ function motifsNonPlaces() {
   for (const a of etat.avions) for (const n of a.non_places || []) m[n.colis.numero] = n.motif;
   return m;
 }
-/** Unités pas encore placées (colis ajoutés après le calcul ou restés sans place), une par colis, prêtes à envoyer. */
+/** Unités pas encore placées (colis ajoutés ou modifiés après le calcul, ou restés sans place), une par colis, prêtes à envoyer. */
 function unitesNonPlacees() {
   const res = [];
   for (const c of etat.colis) for (const n of unitesDeLigne(c)) if (!etat.indexColis[n]) res.push({ ...c, numero: n, quantite: 1 });
@@ -395,7 +395,7 @@ function enteteNonPlaces(lignes) {
   const tr = document.createElement('tr');
   tr.className = 'entete-non-places';
   tr.innerHTML = `<td colspan="15"><div class="non-places-tete">
-    <span class="titre-non-places"><strong>Non placés : ${unites} colis</strong> · ajoutés après le calcul ou restés sans place</span>
+    <span class="titre-non-places"><strong>Non placés : ${unites} colis</strong> · ajoutés ou modifiés après le calcul, ou restés sans place</span>
     <span class="actions-non-places">
       <button type="button" class="secondaire petit" data-non-places="recalculer" title="Refaire tout le calcul avec tous les colis de la liste : les palettes peuvent toutes changer">↻ Refaire le calcul</button>
       <button type="button" class="secondaire petit" data-non-places="sans-recalcul" title="Placer ces colis là où ils tiennent, sans calcul : d'abord sur les palettes existantes, puis sur une nouvelle palette d'un emplacement libre">⤓ Placer sans recalcul</button>

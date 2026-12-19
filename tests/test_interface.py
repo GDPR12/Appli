@@ -390,14 +390,21 @@ def test_liste_de_colis_modifiable_avant_le_calcul(app):
     # les modifications sont mémorisées
     assert page.evaluate("JSON.parse(localStorage.getItem('palettiseur.colis'))[0].masse") == 18.5
 
-    # après un calcul, une modification marque le résultat comme périmé
+    # après un calcul, un colis modifié quitte sa palette (recalculée seule) et rejoint les non placés : le résultat
+    # n'est pas périmé ; avant tout calcul, une modification ne fait que changer la liste
     page.evaluate("window.palettiseur.etat.parametres = {...window.palettiseur.etat.config.parametres, temps_limite: 1}")
     page.evaluate("window.palettiseur.etat.colis = window.palettiseur.etat.colis.slice(0, 12).map(c => ({...c, quantite: 1}))")
     lancer_calcul(page)
     assert page.is_hidden("#bilan-perime")
+    numero = page.evaluate("window.palettiseur.etat.colis[0].numero")
+    assert page.evaluate(f"window.palettiseur.etat.indexColis[{numero!r}]") is not None
     ligne(0).locator("[data-champ=masse]").fill("19")
     ligne(0).locator("[data-champ=masse]").press("Tab")
-    assert page.is_visible("#bilan-perime") and "relancez" in page.inner_text("#bilan-perime")
+    page.wait_for_function(f"window.palettiseur.etat.indexColis[{numero!r}] === undefined"
+                           " && !document.querySelector('#btn-optimiser').disabled", timeout=120000)
+    non_places = page.evaluate("window.palettiseur.etat.avions.flatMap(a => a.non_places.map(n => [n.colis.numero, n.colis.masse]))")
+    assert [numero, 19] in non_places and page.is_hidden("#bilan-perime")
+    assert f"Colis {numero} modifié : retiré du chargement" in page.inner_text("#notification")
 
 
 def test_separateurs_redimensionnables(app):
@@ -588,7 +595,10 @@ def test_palettes_identiques_ou_aux_caracteristiques_propres(app):
     page.click("#btn-params-annuler")
 
     # calcul : le notebook reçoit les caractéristiques de chaque emplacement
+    # sans regroupement par priorité : avec l'emplacement 1 à 900 kg, les 12 colis d'une même priorité ne tiennent pas
+    # sur 2 palettes (la limite de CDP_11) et le notebook passerait la main au moteur de relais (voir test_cdp11.py)
     page.evaluate("""window.palettiseur.etat.parametres.temps_limite = 1;
+                     window.palettiseur.etat.parametres.regrouper_par_priorite = false;
                      window.palettiseur.etat.colis = [{numero: 'A', longueur: 100, largeur: 100, hauteur: 100, masse: 400, classe: '', quantite: 12}]""")
     lancer_calcul(page)
     palettes = page.evaluate("window.palettiseur.etat.resultat.palettes.map(p => [p.emplacements[0], p.masse, p.masse_max])")
@@ -913,7 +923,7 @@ def test_liste_surbrillance_et_colis_non_places(app):
     non_place = page.evaluate("window.palettiseur.etat.avions[0].non_places.map(n => [n.colis.numero, n.colis.masse, n.motif])")
     assert non_place == [["G2", 95, "caractéristiques modifiées après le calcul : retiré de sa palette, à replacer (choix en tête des colis non placés)"]]
     assert "Colis G2 modifié : retiré du chargement (P2 recalculée seule), à replacer en bas de la liste" in page.inner_text("#notification")
-    page.locator("section.carte.liste .table-defilante").evaluate("e => e.scrollTop = e.scrollHeight")
+    page.locator("section.carte.liste .table-defilante").evaluate("e => { e.scrollTop = e.scrollHeight; e.scrollLeft = 0; }")
     capturer(page, "colis_modifie", page.locator("section.carte.liste"))
     # le numéro ou le commentaire changent sans recalcul : reportés tels quels dans le chargement
     numero_n1 = page.locator("#table-colis tr.ligne-colis [data-champ='numero'][value='N1']")

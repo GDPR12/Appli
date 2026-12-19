@@ -340,6 +340,8 @@ suite sont traitées l'une après l'autre. Si le notebook ne rend pas une palett
 qu'il ne connaît pas), la palette garde sa disposition, sans le colis, et le journal le dit ; la vérification signale alors
 tout appui devenu insuffisant. Le journal de l'avion indique les colis retirés et le sort de chaque palette.
 
+![Colis modifié après le calcul : retiré de sa palette, parmi les non placés](docs/captures/colis_modifie.png)
+
 ## Regroupements obligatoires
 
 Depuis CDP_11, les options « Regrouper obligatoirement par priorité » et « Regrouper obligatoirement par DAT » (cellule 2 :
@@ -354,7 +356,7 @@ occuper plus de palettes que sa limite.
 | Où | Ce qui est appliqué |
 |---|---|
 | Calcul (notebook) | Heuristique par blocs indivisibles puis colis par colis contrôlés, transferts et échanges de la VND filtrés, contrôle indépendant après chaque phase. Le journal liste les groupes répartis parce qu'une règle supérieure l'impose. |
-| Aucun placement conforme | Le notebook rend « aucun placement conforme trouvé » ; **rien n'est relâché** : le moteur de relais de l'application calcule avec les mêmes obligations et laisse non placés les colis qu'il ne peut pas placer sans les enfreindre, avec la raison (groupe, nombre de palettes, limite). |
+| Aucun placement conforme | Le notebook rend « aucun placement conforme trouvé » ; **rien n'est relâché** : le moteur de relais de l'application calcule avec les mêmes obligations et laisse non placés les colis qu'il ne peut pas placer sans les enfreindre, avec la raison (groupe, nombre de palettes, limite). Il ne pose une palette que sur un emplacement dont elle respecte la charge, la hauteur et l'emprise (palettes aux caractéristiques propres comprises). |
 | Moteur de relais (BIPAL, TRIPAL, plus de 150 colis) | Un colis ne va que sur une palette où aucun de ses groupes ne dépasse sa limite ; transferts filtrés de même. |
 | Plusieurs avions | Un groupe indivisible n'est jamais coupé entre deux avions ; chaque avion a ses propres obligations (celles du notebook, calculées sur ses colis). |
 | Ajouts après un calcul | *Placer sans recalcul* et *Optimiser sans toucher aux palettes calculées* calculent les obligations sur tous les colis des avions et les nouveaux (voir plus haut). |
@@ -363,7 +365,8 @@ occuper plus de palettes que sa limite.
 La borne ne prouve pas que le chargement est faisable : le notebook le dit lui-même (« la recherche ne prouve pas
 l'impossibilité du chargement »). Quand tous les colis ont la même priorité et la même destination, la priorité forme un
 seul groupe dont la limite vient souvent de la masse ou du volume ; si la géométrie demande davantage de palettes, aucun
-placement n'est conforme et des colis restent non placés. Décocher « Regrouper obligatoirement par priorité » (ou par DAT)
+placement n'est conforme et des colis restent non placés. Exemple : 9 colis de 1 000 kg de même priorité ont pour limite
+⌈9 000 / 4 536⌉ = 2 palettes, mais une palette n'en porte que 4 ; le 9e reste non placé. Décocher « Regrouper obligatoirement par priorité » (ou par DAT)
 supprime l'obligation correspondante ; les bornes sont calculées par le code même du notebook (`dat.py` les reprend pour
 le moteur de relais, les ajouts et la vérification).
 
