@@ -1,4 +1,4 @@
-"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_9``.
+"""Optimisation du chargement des palettes, alignée sur le notebook ``CDP_11``.
 
 Méthode d'optimisation
 ----------------------
@@ -35,12 +35,13 @@ Repère : cm et kg ; coin minimal (x1, y1, z1) de chaque colis ; x = 274 cm, y =
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from itertools import combinations
 from operator import itemgetter
 from time import perf_counter
 from typing import Iterable
 
+from . import dat
 from .avion import attribuer_emplacements
 from .geometrie import TOL_VISIBLE, fautes_munitions, orientations, plafond_charge, tient_dans
 from .iata import ReglesSeparation, classe as classe_de, regles as regles_par_defaut
@@ -200,7 +201,7 @@ def _iata_ok(boites: list[_Boite], params: Parametres, t: TypePalette, nouveau: 
 
 
 def _destination_refusee(ch: _Chargement, colis: Colis, params: Parametres) -> bool:
-    """Une seule destination par palette quand ``regrouper_par_destination`` est activé (contrainte de CDP_9)."""
+    """Une seule destination par palette quand ``regrouper_par_destination`` est activé (contrainte de CDP_11)."""
     return params.regrouper_par_destination and any(b.colis.destination != colis.destination for b in ch.boites)
 
 
@@ -566,21 +567,35 @@ def _ordre_placement(a_placer: list[tuple[Colis, TypePalette]], params: Parametr
 
 def _construire(ordre: list[tuple[Colis, TypePalette]], params: Parametres, regles: ReglesSeparation,
                 strat: Strategie, cpt: _Compteur, limite_palettes: int | None = None,
-                type_force: TypePalette | None = None, zone_force: str = "soute"):
-    """Construit un placement ; retourne (chargements, échecs) ou None si ``limite_palettes`` est dépassée."""
+                type_force: TypePalette | None = None, zone_force: str = "soute", obligations=None):
+    """Construit un placement ; retourne (chargements, échecs) ou None si ``limite_palettes`` est dépassée.
+
+    ``obligations`` (``dat.obligations``) : regroupements obligatoires de CDP_11. Un colis ne va que sur une palette où
+    aucun de ses groupes ne dépasse sa limite ; s'il n'en existe pas, il reste non placé (jamais de relâchement)."""
     chargements: list[_Chargement] = []
     echecs: list[Colis] = []
     positions = 0
+    affectation: dict[int, int] = {}
     for colis, type_min in ordre:
         orients = orientations(colis)
         choix = None
+        permises, nouvelle = None, True
+        if obligations:
+            permises, nouvelle, _ = dat.palettes_permises(obligations, colis, affectation)
         for idx, ch in enumerate(chargements):
+            if permises is not None and idx not in permises:
+                continue
             res = _meilleure_position(ch, colis, orients, params, regles, strat,
                                       choix[0] if choix and strat.palette == "score" else None, cpt)
             if res is not None and (choix is None or res[0] < choix[0][0]):
                 choix = (res, idx)
             if choix is not None and strat.palette == "premiere":
                 break
+        if choix is None and not nouvelle:
+            if limite_palettes is not None:
+                return None
+            echecs.append(colis)
+            continue
         if choix is None:
             if limite_palettes is not None and len(chargements) >= limite_palettes:
                 return None
@@ -604,6 +619,7 @@ def _construire(ordre: list[tuple[Colis, TypePalette]], params: Parametres, regl
             choix = (res, len(chargements) - 1)
         (_, x, y, z, dx, dy, dz, oi), idx = choix
         chargements[idx].boites.append(_Boite(colis, x, y, z, dx, dy, dz, oi))
+        affectation[id(colis)] = idx
     return chargements, echecs
 
 
@@ -650,9 +666,9 @@ def strategies_deterministes() -> list[Strategie]:
     return uniques
 
 
-def _placement_heuristique(a_placer, params, regles, duree, rng):
+def _placement_heuristique(a_placer, params, regles, duree, rng, obligations=None):
     """Phase 1 : essaie plusieurs stratégies pendant au plus ``duree`` s (le budget commun) et garde la meilleure
-    construction ; s'arrête avant si plus rien ne s'améliore."""
+    construction ; s'arrête avant si plus rien ne s'améliore. ``obligations`` : voir ``_construire``."""
     debut = perf_counter()
     cpt = _Compteur()
     strategies = strategies_deterministes()
@@ -669,7 +685,7 @@ def _placement_heuristique(a_placer, params, regles, duree, rng):
         i += 1
         ordre = _ordre_placement(a_placer, params, strat, rng, regles)
         debut_c = cpt.positions
-        chs, echecs = _construire(ordre, params, regles, strat, cpt)
+        chs, echecs = _construire(ordre, params, regles, strat, cpt, obligations=obligations)
         obj = _objectif(chs, len(echecs), params)
         if i <= 4:
             essais.append({"strategie": str(strat), "palettes": len(chs), "positions": sum(c.type.positions for c in chs),
@@ -743,8 +759,10 @@ def _occupation(ch: _Chargement) -> tuple[float, float]:
     return volume / (t.largeur * t.longueur * t.hauteur_max), ch.masse / t.masse_max
 
 
-def _fusionner(chs: list[_Chargement], params: Parametres, regles: ReglesSeparation, limite: float) -> dict:
-    """Transfère des colis de la palette la moins remplie vers la plus remplie (notebook, cellule 14)."""
+def _fusionner(chs: list[_Chargement], params: Parametres, regles: ReglesSeparation, limite: float,
+               obligations=None) -> dict:
+    """Transfère des colis de la palette la moins remplie vers la plus remplie (notebook, cellule 14). Avec
+    ``obligations``, un transfert n'est accepté que si aucun groupe obligatoire ne dépasse alors sa limite."""
     debut = perf_counter()
     c = {"paires_testees": 0, "fusions_reussies": 0, "colis_transferes": 0, "emplacements_testes": 0,
          "paires_planifiees": 0, "tours_complets": 0, "limite_secondes": limite, "limite_atteinte": False}
@@ -775,6 +793,11 @@ def _fusionner(chs: list[_Chargement], params: Parametres, regles: ReglesSeparat
                     continue
                 if not _reste_valide_sans(src, original, params):
                     continue
+                if obligations:
+                    affectation = {id(b.colis): id(ch) for ch in chs for b in ch.boites}
+                    affectation[id(colis)] = id(recv)
+                    if dat.depassements(obligations, affectation):
+                        continue
                 compteur = [0]
                 # Comme le notebook, on essaie d'abord le colis dans son orientation actuelle ; la rotation n'est tentée
                 # qu'en dernier recours (ajout de l'application).
@@ -1107,6 +1130,10 @@ def _entree_journal(phase: int, titre: str, duree: float, texte: str, chs: list[
 # Point d'entrée
 # ---------------------------------------------------------------------------
 
+MOTIF_REGROUPEMENT = ("regroupement obligatoire (CDP_11, jamais relâché) : aucune palette de son groupe ne peut le "
+                      "recevoir et une palette de plus dépasserait la limite")
+
+
 def _preparer(colis: Iterable[Colis], params: Parametres):
     """Sépare les colis plaçables (avec leur plus petit format de palette) de ceux qui ne le sont pas."""
     types = params.types_palettes()
@@ -1137,10 +1164,12 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
               regles: ReglesSeparation | None = None, progression=None) -> Resultat:
     """Confectionne les palettes.
 
-    Méthode du notebook CDP_9 (heuristique à six essais, VND, recentrage, tassement 3D et vérification des appuis), exécutée à la
-    lettre, avec les règles optionnelles de l'application. Le moteur de relais de l'application ne la remplace que
-    quand le notebook ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou échoue ; le journal le
-    signale.
+    Méthode du notebook CDP_11 (heuristique à six essais par blocs obligatoires, VND, recentrage, tassement 3D et
+    vérification des appuis), exécutée à la lettre, avec les règles optionnelles de l'application. Le regroupement par
+    priorité et par DAT est une **obligation** qui n'est jamais relâchée. Le moteur de relais de l'application ne
+    remplace le notebook que quand celui-ci ne sait pas traiter le problème (BIPAL, TRIPAL, très nombreux colis) ou ne
+    trouve aucun placement conforme ; il applique les mêmes obligations, et laisse non placés les colis qu'il ne peut
+    pas placer sans les enfreindre. Le journal le signale.
 
     ``progression(phase, budget)`` : fonction facultative, appelée au début de chaque phase (``heuristique``, ``vnd``,
     ``recentrage``, ``tassement_3d``, ``tassement_collectif``, ``reprise_tassement``, ``verification_appuis``) avec le
@@ -1158,26 +1187,22 @@ def optimiser(colis: Iterable[Colis], params: Parametres | None = None,
         from . import notebook_cdp
         raison = notebook_cdp.Contexte.eligible(a_placer, params)
         if raison is None:
-            # Si aucun placement ne garde chaque groupe de DAT sur une palette avec les règles demandées, on relâche
-            # d'abord le regroupement (le notebook propose cette option) avant de changer de moteur.
-            for regrouper in ((True, False) if params.regrouper_par_dat else (False,)):
-                essai = params if regrouper == params.regrouper_par_dat else replace(params, regrouper_par_dat=False)
-                erreur = None
-                # D'abord sur les seuls emplacements libres de l'avion ; si le fret ne tient pas, avec des palettes
-                # fictives en plus (la vérification signale alors qu'il manque des emplacements).
-                for extras in (False, True):
-                    try:
-                        sup = ("Le fret ne tient pas sur les emplacements libres de l'avion : des palettes sans emplacement "
-                               "sont ajoutées, à répartir sur un autre avion. " if extras else "")
-                        return _optimiser_notebook(notebook_cdp.Contexte(a_placer, essai, regles, extras=extras), non_places,
-                                                   params, debut, note + sup, progression)
-                    except (RuntimeError, ValueError) as e:
-                        erreur = e
-                if regrouper:
-                    note += ("Le regroupement par DAT est impossible avec les règles actuelles (aucun des essais "
-                             "n'a gardé chaque groupe sur une palette) : il est relâché. ")
-                else:
-                    note += f"Moteur du notebook abandonné ({erreur}) : moteur de l'application utilisé. "
+            erreur = None
+            # D'abord sur les seuls emplacements libres de l'avion ; si le fret ne tient pas, avec des palettes fictives
+            # en plus (la vérification signale alors qu'il manque des emplacements). Aucun regroupement n'est relâché.
+            for extras in (False, True):
+                try:
+                    sup = ("Le fret ne tient pas sur les emplacements libres de l'avion : des palettes sans emplacement "
+                           "sont ajoutées, à répartir sur un autre avion. " if extras else "")
+                    return _optimiser_notebook(notebook_cdp.Contexte(a_placer, params, regles, extras=extras), non_places,
+                                               params, debut, note + sup, progression)
+                except (RuntimeError, ValueError) as e:
+                    erreur = e
+            if isinstance(erreur, notebook_cdp.PlacementIntrouvable):
+                note = (f"Le notebook ne trouve aucun placement conforme aux regroupements obligatoires ({erreur}) ; "
+                        "rien n'est relâché : moteur de l'application, avec les mêmes obligations. ")
+            else:
+                note = f"Moteur du notebook abandonné ({erreur}) : moteur de l'application utilisé. "
         else:
             note = f"Moteur du notebook indisponible ({raison}) : moteur de l'application utilisé. "
     return _optimiser_application(a_placer, non_places, params, regles, debut, note, progression)
@@ -1191,8 +1216,8 @@ def _resume_statistiques(stats: dict) -> str:
 
 def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, note: str = "",
                         progression=None) -> Resultat:
-    """Pipeline de CDP_9 exécuté par le code du notebook : heuristique, VND, recentrage, tassement 3D, translation
-    collective des empilements et reprise individuelle, vérification des appuis. ``params`` : réglages demandés (le regroupement par DAT a pu être relâché dans ``nb.params``)."""
+    """Pipeline de CDP_11 exécuté par le code du notebook : heuristique par blocs obligatoires, VND, recentrage,
+    tassement 3D, translation collective des empilements et reprise individuelle, vérification des appuis."""
     sortie = nb.executer(max(0.2, params.temps_limite), progression=progression)
     res, etapes_nb, temps, controles = sortie["resultat"], sortie["etapes"], sortie["temps"], sortie["controles"]
     chs = {nom: nb.vers_chargements(e) for nom, e in etapes_nb.items() if e.get("palettes")}
@@ -1207,10 +1232,16 @@ def _optimiser_notebook(nb, non_places: list, params: Parametres, debut: float, 
 
     essais = " ; ".join(libelle_essai(e) for e in heuristique["essais"])
     strategies = heuristique.get("strategies") or []
-    groupes = "regroupement par DAT : " + ("oui" if nb.params.regrouper_par_dat else "non")
-    if len(strategies) > 1:        # regroupement libre : le notebook essaie aussi les groupes de DAT et garde le meilleur
+    actives = [nom for nom, actif in (("priorité", nb.params.regrouper_par_priorite), ("DAT", nb.params.regrouper_par_dat))
+               if actif]
+    groupes = ("regroupements obligatoires (jamais relâchés) : " + (" et ".join(actives) if actives else "aucun"))
+    if strategies:     # blocs obligatoires, puis ordre individuel contrôlé : le notebook garde le meilleur
         groupes += " (stratégies essayées : " + " ; ".join(
             f"{b['strategie']} → " + (f"{b['palettes']} palette(s)" if b["reussie"] else "échec") for b in strategies) + ")"
+    imposees = res.get("separations_imposees") or []
+    if imposees:
+        groupes += " ; groupes répartis parce qu'une règle supérieure l'impose : " + " ; ".join(
+            f"{s['groupe']} sur {len(s['palettes'])} palettes ({s['motif']})" for s in imposees)
     separes = res.get("dat_separes_incompatibilite", {})
     nombre_a = sum(any(b.colis.classe == "ARME" for b in ch.boites) for ch in chs["heuristique"])
     journal = [_entree_journal(
@@ -1292,25 +1323,30 @@ def _optimiser_application(a_placer, non_places: list, params: Parametres, regle
 
     # ---- Phase 1 : placement heuristique --------------------------------------------------
     signaler("heuristique", duree)
-    chs, echecs, info = _placement_heuristique(a_placer, params, regles, duree, rng)
+    obligations = dat.obligations([c for c, _ in a_placer], params)
+    chs, echecs, info = _placement_heuristique(a_placer, params, regles, duree, rng, obligations)
     essais = " ; ".join(f"{e['strategie']} → {e['palettes']} palette(s), {e['hauteur']:.0f} cm" for e in info["essais"])
     journal.append(_entree_journal(
         1, "Placement heuristique", info["duree"],
         note + f"{info['constructions']} construction(s) et {info['positions_testees']} positions testées. "
-        f"Quatre premiers essais : {essais}. Meilleure construction : {len(chs)} palette(s). Le regroupement par DAT "
-        "n'est pas appliqué par ce moteur, qui n'applique pas non plus les caractéristiques propres à chaque emplacement et "
+        f"Quatre premiers essais : {essais}. Meilleure construction : {len(chs)} palette(s). Regroupements obligatoires "
+        f"(CDP_11) : {len(obligations)} groupe(s) de priorité ou de DAT, chacun limité au nombre minimal de palettes "
+        "démontrable, jamais relâché. Ce moteur n'applique pas les caractéristiques propres à chaque emplacement et "
         "n'utilise pas l'emplacement 8, dont il ne sait pas respecter le gabarit.", chs,
         constructions=info["constructions"], positions_testees=info["positions_testees"]))
     etapes = [Etape("heuristique", "Phase 1 – placement heuristique",
                     "Construction par points extrêmes avant toute amélioration.", _vers_palettes(chs))]
+    affectation = {id(b.colis): k for k, ch in enumerate(chs) for b in ch.boites}
     for c in echecs:
-        non_places.append((c, "aucune position compatible trouvée par l'heuristique"))
+        _, nouvelle, motif = dat.palettes_permises(obligations, c, affectation)
+        non_places.append((c, f"{MOTIF_REGROUPEMENT} : {motif}" if not nouvelle else
+                           "aucune position compatible trouvée par l'heuristique"))
 
     # ---- Phase 2 : fusion des palettes et tassement vertical (équivalent de la VND) -----------
     t0 = perf_counter()
     signaler("vnd", duree)
     avant_fusion = len(chs)
-    stats = _fusionner(chs, params, regles, duree)
+    stats = _fusionner(chs, params, regles, duree, obligations)
     _normaliser_zones(chs, params)
     vert = _tasser_vertical(chs, params, duree)
     texte = (f"Fusion : {stats['colis_transferes']} colis déplacé(s), {stats['fusions_reussies']} palette(s) vidée(s) "

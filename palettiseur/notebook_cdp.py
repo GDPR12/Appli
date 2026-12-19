@@ -1,7 +1,9 @@
-"""Code du notebook ``CDP_9`` (heuristique, VND, recentrage, tassements), repris tel quel.
+"""Code du notebook ``CDP_11`` (heuristique, VND, recentrage, tassements), repris tel quel.
 
 Ce module contient les fonctions du notebook sans modification de leur algorithme (cellules 4 à 45, hors affichages et
-graphiques) : règles IATA et partition par DAT, heuristique à six essais avec choix de la stratégie DAT, contact latéral
+graphiques) : règles IATA et partition par DAT, **obligations de regroupement** (chaque priorité et chaque DAT tiennent
+sur le nombre minimal de palettes que justifie une règle supérieure : masse, volume, encombrement au sol ou colis
+incompatibles deux à deux ; jamais relâchées après un échec), heuristique à six essais par blocs obligatoires, contact latéral
 entre colis, replacement plus bas, recentrage, tassement en trois dimensions, translation collective des empilements
 puis reprise individuelle, vérification des appuis, transferts entre palettes, reconstruction de deux palettes en une,
 contrôle indépendant et boucle VND. Les coordonnées sont celles du notebook : mètres, origine au
@@ -24,10 +26,14 @@ from math import isfinite
 from numbers import Real
 from time import perf_counter
 
-# Notebook CDP_9, cellule 2 : réglages (modifiés pour chaque calcul par ``notebook_cdp.Contexte``)
+# Notebook CDP_11, cellule 2 : réglages (modifiés pour chaque calcul par ``notebook_cdp.Contexte``)
 regrouper_par_destination = True  # True : une seule destination par palette ; False : mélange autorisé.
-regrouper_par_priorite = True     # True : favoriser les mêmes priorités sur une palette.
-regrouper_par_DAT = True          # True : favoriser les mêmes DAT, après les priorités activées.
+regrouper_par_priorite = True     # True : regrouper obligatoirement chaque priorité.
+regrouper_par_DAT = True          # True : regrouper obligatoirement chaque DAT renseigné.
+# Chaque option est indépendante. False supprime la règle correspondante.
+# Physique et IATA > destination exclusive > priorité > DAT > critères de qualité.
+# Une séparation doit être justifiée par une règle supérieure, jamais par le score.
+# Si destination activée, la chaîne vide constitue une destination à part entière.
 support_minimal = 0.80      # fraction minimale de base soutenue
 marge_hauteur = 0.05        # mètres : écart maximal de base du cinquième essai
 
@@ -42,7 +48,7 @@ HOOKS = _Accroches()
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 3 : Imports et déroulement du programme
+# Notebook CDP_11, cellule 3 : Imports et déroulement du programme
 # ======================================================================================================
 
 # 03. Imports et déroulement du programme
@@ -55,7 +61,7 @@ from time import perf_counter
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 4 : Règles et accès IATA
+# Notebook CDP_11, cellule 4 : Règles et accès IATA
 # ======================================================================================================
 
 # 04. Règles et accès IATA
@@ -158,7 +164,7 @@ def attribuer_cotes_iata(objets, precision=1e-8):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 5 : Vérification des entrées
+# Notebook CDP_11, cellule 5 : Vérification des entrées
 # ======================================================================================================
 
 # 05. Vérification des entrées
@@ -212,8 +218,7 @@ def partition_DAT(reference, regroupement=None):
     Coloration gloutonne des classes les plus contraintes d'abord.
     Les classes sans conflit partagent un groupe. Le nombre minimal de
     groupes n'est pas garanti pour un graphe quelconque.
-    Ces groupes sont des essais de construction, pas des contraintes indivisibles.
-    La VND peut les scinder pour améliorer un objectif plus important.
+    Chaque proposition reste soumise aux obligations calculées sur toutes les entrées.
     """
     actif = regrouper_par_DAT if regroupement is None else regroupement
     par_dat = {}
@@ -252,8 +257,142 @@ def groupes_DAT(objets, reference=None, regroupement=None):
     return list(groupes.values())
 
 
+class PlacementIntrouvable(RuntimeError):
+    pass
+
+
+# Les trois options ne sont jamais relâchées à la suite d'un échec de recherche.
+# Les bornes dépendent uniquement des entrées, jamais du chargement obtenu.
+from functools import lru_cache
+
+def contraintes_regroupement(reference, palettes):
+    """Figer les données pour réutiliser les mêmes obligations pendant la recherche."""
+    lignes = tuple((o['id'], o.get('destination', '') if regrouper_par_destination else None,
+                    o.get('priorite', 1) if regrouper_par_priorite else None,
+                    o.get('DAT', '') if regrouper_par_DAT else '', classe_iata(o), o['m'],
+                    o['l'], o['w'], o['h'], o['r']) for o in reference)
+    capacites = tuple((p['M'], p['L'], p['W'], p['H']) for p in palettes)
+    return _obligations(lignes, capacites, frozenset(INCOMPATIBILITES_IATA))
+
+
+@lru_cache(maxsize=16)
+def _obligations(lignes, capacites, incompatibilites):
+    """Plafond strict par groupe, égal à une borne inférieure démontrable.
+
+    Par défaut un groupe tient sur une seule palette. Une séparation est
+    admissible seulement si une règle supérieure impose plusieurs palettes.
+    Si la borne est insuffisante, signaler un échec plutôt que la relever
+    à partir d'une solution heuristique. Une borne ne prouve pas la faisabilité.
+    """
+    from math import ceil
+    if not lignes or not capacites:
+        return ()
+    masse_max, longueur, largeur, hauteur = map(max, zip(*capacites))
+    volume_max = max(l*w*h for _, l, w, h in capacites)
+    infos = {o[0]:o for o in lignes}
+    formes = {}
+    for ident, dest, priorite, dat, danger, m, l, w, h, r in lignes:
+        choix = ((l,w,h),(w,l,h)) if r == 1 else permutations((l,w,h))
+        formes[ident] = {d for d in choix if all(v <= lim+1e-8 for v,lim in
+                          zip(d,(longueur,largeur,hauteur)))}
+    conflits = {i:set() for i in infos}
+    motifs = {}
+    for a,b in combinations(infos,2):
+        motif = None
+        if frozenset((infos[a][4],infos[b][4])) in incompatibilites:
+            motif = 'IATA'
+        elif infos[a][5]+infos[b][5] > masse_max+1e-6:
+            motif = 'masse'
+        elif formes[a] and formes[b] and not any(
+                any(x+y <= lim+1e-6 for x,y,lim in zip(da,db,(longueur,largeur,hauteur)))
+                for da in formes[a] for db in formes[b]):
+            motif = 'dimensions'
+        if motif:
+            conflits[a].add(b)
+            conflits[b].add(a)
+            motifs[frozenset((a,b))] = motif
+
+    def borne(ids):
+        masse = sum(infos[i][5] for i in ids)
+        volume = sum(infos[i][6]*infos[i][7]*infos[i][8] for i in ids)
+        limites = [(1,'groupe indivisible'), (ceil(masse/(masse_max+1e-6)),'masse'),
+                   (ceil(volume/(volume_max+1e-6)),'volume')]
+        # Les colis plus hauts que la moitié du plafond ne peuvent se superposer.
+        aire = sum(min(l*w for l,w,h in formes[i]) for i in ids
+                   if formes[i] and min(d[2] for d in formes[i]) > hauteur/2+1e-6)
+        limites.append((ceil(aire/(longueur*largeur+1e-6)), 'encombrement au sol'))
+        # Une clique de k colis incompatibles deux à deux nécessite k palettes.
+        # On ne prend jamais le nombre de couleurs d'un tri glouton pour une preuve.
+        ordre = sorted(ids, key=lambda i:(-len(conflits[i] & ids), str(i)))
+        for premier in ordre:
+            clique = [premier]
+            possibles = conflits[premier] & ids
+            for i in ordre:
+                if i in possibles:
+                    clique.append(i)
+                    possibles = possibles & conflits[i]
+            if len(clique)>1:
+                raisons = sorted({motifs[frozenset(p)] for p in combinations(clique,2)})
+                limites.append((len(clique), ' + '.join(raisons)))
+        return max(limites, key=lambda t:t[0])
+
+    priorites, dats, sous_dats = {}, {}, {}
+    for ident,dest,pr,dat,*_ in lignes:
+        if pr is not None:
+            priorites.setdefault((dest,pr),set()).add(ident)
+        if dat:
+            dats.setdefault((dest,dat),set()).add(ident)
+            sous_dats.setdefault((dest,pr,dat),set()).add(ident)
+    obligations = []
+    solidaires = {}
+    def ajouter(nom, ids, limite, raison):
+        if len(ids)>1:
+            obligations.append((nom,frozenset(ids),limite,raison))
+    for (dest,pr),ids in priorites.items():
+        limite,raison = borne(ids)
+        ajouter(f'Priorité {pr} ({dest or "sans destination"})',ids,limite,raison)
+        if limite == 1:
+            for i in ids:
+                solidaires[i] = ids
+    for (dest,dat),ids in dats.items():
+        # Si un DAT traverse des priorités indivisibles, les colis solidaires
+        # de ces priorités doivent eux aussi tenir ensemble pour réunir le DAT.
+        etendu = set().union(*(solidaires.get(i,{i}) for i in ids))
+        limite,raison = borne(ids)
+        imposee,motif = borne(etendu)
+        if imposee > limite:
+            limite,raison = imposee,'priorité supérieure et ' + motif
+        ajouter(f'DAT {dat} ({dest or "sans destination"})',ids,limite,raison)
+    for (dest,pr,dat),ids in sous_dats.items():
+        if len(ids)<len(dats[dest,dat]):
+            ajouter(f'DAT {dat}, priorité {pr}',ids,*borne(ids))
+    return tuple(obligations)
+
+
+def repartition_autorisee(charges, obligations):
+    """Filtre rapide avant un transfert ou un échange sur une copie."""
+    affectations = {o['id']:c['id'] for c in charges for o in c['colis']}
+    return all(len({affectations[i] for i in ids if i in affectations}) <= limite
+               for _,ids,limite,_ in obligations)
+
+
+def blocs_indivisibles(ordre, obligations):
+    """Réunir transitivement les colis devant impérativement rester ensemble."""
+    blocs = {o['id']:{o['id']} for o in ordre}
+    for _,ids,limite,_ in obligations:
+        if limite != 1:
+            continue
+        union = set().union(*(blocs[i] for i in ids))
+        for i in union:
+            blocs[i] = union
+    groupes = {}
+    for o in ordre:
+        groupes.setdefault(frozenset(blocs[o['id']]),[]).append(o)
+    return list(groupes.values())
+
+
 # ======================================================================================================
-# Notebook CDP_9, cellule 6 : Classement des chargements complets
+# Notebook CDP_11, cellule 6 : Classement des chargements complets
 # ======================================================================================================
 
 # 06. Classement des chargements complets
@@ -288,7 +427,7 @@ def dispersion_regroupements(charges, options=None):
 
 
 def cle_regroupements(charges):
-    """Objectifs communs à l'heuristique et aux transferts : palettes, priorité, DAT, A."""
+    """Départage des affectations déjà conformes aux obligations de regroupement."""
     charges = [c for c in charges if c['colis']]
     return (len(charges), *dispersion_regroupements(charges), nombre_palettes_A(charges))
 
@@ -306,7 +445,7 @@ def cle_heuristique_complete(resultat):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 7 : Orientations autorisées dans l’heuristique
+# Notebook CDP_11, cellule 7 : Orientations autorisées dans l’heuristique
 # ======================================================================================================
 
 # 07. Orientations autorisées dans l’heuristique
@@ -320,7 +459,7 @@ def heuristique_orientations(objet):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 8 : Limites géométriques des colis
+# Notebook CDP_11, cellule 8 : Limites géométriques des colis
 # ======================================================================================================
 
 # 08. Limites géométriques des colis
@@ -332,7 +471,7 @@ def heuristique_bornes(objet, axe):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 9 : Recouvrement entre deux colis
+# Notebook CDP_11, cellule 9 : Recouvrement entre deux colis
 # ======================================================================================================
 
 # 09. Recouvrement entre deux colis
@@ -345,7 +484,7 @@ def heuristique_recouvrement(a, b, axe):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 10 : Union des surfaces de support
+# Notebook CDP_11, cellule 10 : Union des surfaces de support
 # ======================================================================================================
 
 # 10. Union des surfaces de support
@@ -375,7 +514,7 @@ def heuristique_aire_union(rectangles):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 11 : Support des colis dans l’heuristique
+# Notebook CDP_11, cellule 11 : Support des colis dans l’heuristique
 # ======================================================================================================
 
 # 11. Support des colis dans l’heuristique
@@ -401,7 +540,7 @@ def heuristique_taux_support(candidat, places):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 12 : Validation d’un placement heuristique
+# Notebook CDP_11, cellule 12 : Validation d’un placement heuristique
 # ======================================================================================================
 
 # 12. Validation d’un placement heuristique
@@ -440,7 +579,7 @@ def heuristique_placement_valide(candidat, places, palette):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 13 : Positions candidates de l’heuristique
+# Notebook CDP_11, cellule 13 : Positions candidates de l’heuristique
 # ======================================================================================================
 
 # 13. Positions candidates de l’heuristique
@@ -535,10 +674,10 @@ def positions_schema_120_80(l, w, h, palette):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 14 : Hiérarchie de placement : palettes, priorité, DAT, hauteur, emboîtement et appui
+# Notebook CDP_11, cellule 14 : Départage des positions autorisées après application des regroupements
 # ======================================================================================================
 
-# 14. Hiérarchie de placement : palettes, priorité, DAT, hauteur, emboîtement et appui
+# 14. Départage des positions autorisées après application des regroupements
 # Rôle : Les IATA restent obligatoirement sur une face accessible durant l'heuristique.
 
 def surface_contact_lateral(candidat, places, tolerance=1e-8):
@@ -593,7 +732,7 @@ def heuristique_score_position(candidat, places, palette, nouvelle, support):
     # ordinaires n'ont aucune préférence de regroupement particulière.
     nouvelle_palette_A = int(classe_iata(candidat)=='A' and
                               not any(classe_iata(o)=='A' for o in places))
-    # À nombre de palettes égal, rejoindre d'abord sa priorité, puis son DAT.
+    # Le filtrage obligatoire intervient avant ce départage des positions permises.
     nouvelle_priorite = int(regrouper_par_priorite and not any(o.get('priorite', 1)==candidat.get('priorite', 1) for o in places))
     dat = candidat.get('DAT', '')
     nouveau_dat = int(regrouper_par_DAT and bool(dat) and not any(o.get('DAT', '')==dat for o in places))
@@ -607,7 +746,7 @@ def heuristique_score_position(candidat, places, palette, nouvelle, support):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 15 : Construction du chargement heuristique
+# Notebook CDP_11, cellule 15 : Construction du chargement heuristique
 # ======================================================================================================
 
 # 15. Construction du chargement heuristique
@@ -617,13 +756,16 @@ def construire_placement_heuristique(colis, palettes, utiliser_groupes_dat=None)
     """Construit plusieurs placements par points extrêmes et conserve le meilleur.
 
     Cinq essais usuels, plus un sixième essai 120×80 si applicable.
-    Hiérarchie : contraintes, palettes ouvertes, priorité, DAT, regroupement A, IATA extérieurs, base la plus
+    Hiérarchie : physique/IATA, destination, priorité, DAT, palettes ouvertes, regroupement A, IATA extérieurs, base la plus
     basse, hauteur de la palette, emboîtement, surface au sol, appuis et centrage.
     Construction IATA : contact obligatoire avec sa face de largeur accessible.
     """
     from copy import deepcopy
 
     utiliser_groupes_dat = regrouper_par_DAT if utiliser_groupes_dat is None else utiliser_groupes_dat
+    obligations = contraintes_regroupement(colis, palettes)
+    par_colis = {o['id']:[(ids,limite) for _,ids,limite,_ in obligations if o['id'] in ids]
+                 for o in colis}
     orientations = heuristique_orientations
 
     bornes = heuristique_bornes
@@ -736,6 +878,12 @@ def construire_placement_heuristique(colis, palettes, utiliser_groupes_dat=None)
                     indices.append(len(charges))
                 if indice_force is not None:
                     indices = [indice_force]
+                # Au plafond autorisé, seules les palettes du groupe restent candidates.
+                # Cette règle vaut aussi lors de l'essai dans l'ordre individuel.
+                for ids,limite in par_colis[objet['id']]:
+                    utilisees = {k for k,c in enumerate(charges) if any(o['id'] in ids for o in c['colis'])}
+                    if len(utilisees) >= limite:
+                        indices = [k for k in indices if k in utilisees]
                 for p in indices:
                     palette = palettes[p]
                     places = charges[p]['colis'] if p < len(charges) else []
@@ -836,7 +984,7 @@ def construire_placement_heuristique(colis, palettes, utiliser_groupes_dat=None)
         else:
             # Chaque groupe est essayé en entier sur une copie de chaque palette.
             # Un essai incomplet est abandonné : aucun sous-groupe compatible n'est engagé partiellement.
-            for groupe_dat in groupes_DAT(ordre, regroupement=utiliser_groupes_dat):
+            for groupe_dat in blocs_indivisibles(ordre, obligations):
                 meilleur_groupe = None
                 indices = list(range(len(charges)))
                 if len(charges) < len(palettes):
@@ -886,42 +1034,41 @@ def construire_placement_heuristique(colis, palettes, utiliser_groupes_dat=None)
         surface_utilisee = sum(aire_union([(*bornes(o, 'x'), *bornes(o, 'y'))
             for o in charge['colis'] if bornes(o, 'z')[0] <= 1e-7]) for charge in charges)
         hauteur_globale = max(c['hauteur_utilisee'] for c in charges)
+        if not repartition_autorisee(charges, obligations):
+            continue
         cle = cle_heuristique_complete(resultat)
         essais.append({'ordre': numero, 'plateformes': numero == 5, 'schema_120_80': numero == 6, 'palettes': len(charges),
                        'hauteur': resultat['somme_hauteurs'], 'positions': positions_testees})
         if meilleurs is None or cle < meilleurs[0]:
             meilleurs = (cle, deepcopy(resultat), numero)
     if meilleurs is None:
-        raise RuntimeError(
-            "Aucun placement heuristique trouvé avec les palettes disponibles"
-            + (" en gardant chaque groupe compatible de DAT sur une seule palette" if utiliser_groupes_dat else "")
-            + ". Cela ne prouve pas l’impossibilité géométrique ; aucun groupe n’a été scindé.")
+        raise PlacementIntrouvable("Aucun placement conforme trouvé. Aucun regroupement relâché. "
+                                   "La recherche ne prouve pas l’impossibilité du chargement.")
     resultat = meilleurs[1]
-    resultat['heuristique'] = {'strategie': 'groupes_DAT' if utiliser_groupes_dat else 'individuelle', 'ordre_retenu': meilleurs[2], 'duree': perf_counter()-debut, 'essais': essais,
+    resultat['heuristique'] = {'strategie': 'blocs_obligatoires' if utiliser_groupes_dat else 'ordre_individuel_controle', 'ordre_retenu': meilleurs[2], 'duree': perf_counter()-debut, 'essais': essais,
                                 'positions_testees': sum(e['positions'] for e in essais)}
     return resultat
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 16 : Comparaison des stratégies de placement
+# Notebook CDP_11, cellule 16 : Comparaison des stratégies de placement
 # ======================================================================================================
 
 # 16. Comparaison des stratégies de placement
-# Rôle : Comparer groupes DAT et placement individuel selon la même hiérarchie souple.
+# Rôle : Comparer deux ordres de construction sous les mêmes contraintes obligatoires.
 
 def choisir_heuristique(colis,palettes):
     debut=perf_counter()
-    # Essayer aussi le placement individuel : un DAT trop grand ou conflictuel
-    # ne doit ni rendre le chargement impossible ni imposer une palette supplémentaire.
-    strategies=[True,False] if regrouper_par_DAT else [False]
+    # L'ordre de construction change, les options de la cellule 02 restent inchangées.
+    strategies=[True,False] if regrouper_par_DAT or regrouper_par_priorite else [False]
     bilans=[]
     meilleur=None
     for grouper in strategies:
-        nom='groupes_DAT' if grouper else 'individuelle'
+        nom='blocs_obligatoires' if grouper else 'ordre_individuel_controle'
         depart=perf_counter()
         try:
             candidat=construire_placement_heuristique(colis,palettes,utiliser_groupes_dat=grouper)
-        except RuntimeError as erreur:
+        except PlacementIntrouvable as erreur:
             # Un groupe trop grand peut échouer alors que le mode individuel réussit.
             bilans.append({'strategie':nom,'reussie':False,'raison':str(erreur),
                            'duree':perf_counter()-depart})
@@ -940,7 +1087,7 @@ def choisir_heuristique(colis,palettes):
         if meilleur is None or cle<meilleur[0]:
             meilleur=(cle,candidat)
     if meilleur is None:
-        raise RuntimeError('Aucune stratégie de placement réussie : '+
+        raise PlacementIntrouvable('Aucune stratégie de placement réussie : '+
                            '; '.join(b['strategie']+' : '+b['raison'] for b in bilans))
     resultat=meilleur[1]
     resultat['heuristique']['strategies']=bilans
@@ -950,7 +1097,7 @@ def choisir_heuristique(colis,palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 17 : Orientations permises pour le replacement
+# Notebook CDP_11, cellule 17 : Orientations permises pour le replacement
 # ======================================================================================================
 
 # 17. Orientations permises pour le replacement
@@ -967,7 +1114,7 @@ def abaissement_orientations(objet, donnees):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 18 : Emplacements latéraux pour le replacement
+# Notebook CDP_11, cellule 18 : Emplacements latéraux pour le replacement
 # ======================================================================================================
 
 # 18. Emplacements latéraux pour le replacement
@@ -993,7 +1140,7 @@ def abaissement_positions_xy(l, w, objets, palette, ancien, precision):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 19 : Comparaison des replacements
+# Notebook CDP_11, cellule 19 : Comparaison des replacements
 # ======================================================================================================
 
 # 19. Comparaison des replacements
@@ -1010,7 +1157,7 @@ def abaissement_qualite(objets, palette, precision):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 20 : Translation du tas vers le centre
+# Notebook CDP_11, cellule 20 : Translation du tas vers le centre
 # ======================================================================================================
 
 # 20. Translation du tas vers le centre
@@ -1042,7 +1189,7 @@ def recentrer_tas_rigidement(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 21 : Surface d’une union de rectangles
+# Notebook CDP_11, cellule 21 : Surface d’une union de rectangles
 # ======================================================================================================
 
 # 21. Surface d’une union de rectangles
@@ -1070,7 +1217,7 @@ def aire_union_rectangles(rectangles):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 22 : Intersection des colis placés
+# Notebook CDP_11, cellule 22 : Intersection des colis placés
 # ======================================================================================================
 
 # 22. Intersection des colis placés
@@ -1083,7 +1230,7 @@ def recouvrement_place(a, b, axe):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 23 : Validation interne des déplacements
+# Notebook CDP_11, cellule 23 : Validation interne des déplacements
 # ======================================================================================================
 
 # 23. Validation interne des déplacements
@@ -1128,7 +1275,7 @@ def chargement_physique_valide(objets, palette, tolerance=1e-7):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 24 : Calcul des indicateurs de qualité
+# Notebook CDP_11, cellule 24 : Calcul des indicateurs de qualité
 # ======================================================================================================
 
 # 24. Calcul des indicateurs de qualité
@@ -1176,7 +1323,7 @@ def calculer_indicateurs(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 26 : Actualisation des mesures du chargement
+# Notebook CDP_11, cellule 26 : Actualisation des mesures du chargement
 # ======================================================================================================
 
 # 26. Actualisation des mesures du chargement
@@ -1206,7 +1353,7 @@ def actualiser_chargement(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 27 : Recherche de replacements plus bas
+# Notebook CDP_11, cellule 27 : Recherche de replacements plus bas
 # ======================================================================================================
 
 # 27. Recherche de replacements plus bas
@@ -1340,7 +1487,7 @@ def tasser_colis_verticalement(resultat, palettes, precision=1e-7,
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 28 : Tassement en trois dimensions vers le centre
+# Notebook CDP_11, cellule 28 : Tassement en trois dimensions vers le centre
 # ======================================================================================================
 
 # 28. Tassement en trois dimensions vers le centre
@@ -1450,7 +1597,7 @@ def tasser_colis_vers_centre(resultat, palettes, pas=0.01, precision=0.001, nomb
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 29 : Contrôle final des surfaces d'appui, colis par colis
+# Notebook CDP_11, cellule 29 : Contrôle final des surfaces d'appui, colis par colis
 # ======================================================================================================
 
 # 29. Contrôle final des surfaces d'appui, colis par colis
@@ -1542,7 +1689,7 @@ def verifier_maximisation_appuis(resultat, palettes, donnees_colis):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 30 : Groupes d’appui et translations candidates
+# Notebook CDP_11, cellule 30 : Groupes d’appui et translations candidates
 # ======================================================================================================
 
 # 30. Groupes d’appui et translations candidates
@@ -1613,7 +1760,7 @@ def translations_candidates_empilement(groupe, autres, palette):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 31 : Translation collective des empilements
+# Notebook CDP_11, cellule 31 : Translation collective des empilements
 # ======================================================================================================
 
 # 31. Translation collective des empilements
@@ -1686,7 +1833,7 @@ def tasser_empilements_vers_centre(resultat, palettes, donnees_colis, nombre_pas
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 32 : Reprise individuelle après les translations
+# Notebook CDP_11, cellule 32 : Reprise individuelle après les translations
 # ======================================================================================================
 
 # 32. Reprise individuelle après les translations
@@ -1711,7 +1858,7 @@ def reprendre_tassement_individuel(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 33 : Bornes géométriques utilisées par la fusion
+# Notebook CDP_11, cellule 33 : Bornes géométriques utilisées par la fusion
 # ======================================================================================================
 
 # 33. Bornes géométriques utilisées par la fusion
@@ -1723,7 +1870,7 @@ def fusion_limites(objet, axe):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 34 : Intersections utilisées par la fusion
+# Notebook CDP_11, cellule 34 : Intersections utilisées par la fusion
 # ======================================================================================================
 
 # 34. Intersections utilisées par la fusion
@@ -1736,7 +1883,7 @@ def fusion_recouvrement(a, b, axe):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 35 : Validation interne d’un transfert
+# Notebook CDP_11, cellule 35 : Validation interne d’un transfert
 # ======================================================================================================
 
 # 35. Validation interne d’un transfert
@@ -1776,7 +1923,7 @@ def fusion_valide(objets, palette, precision):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 36 : Positions candidates pour les transferts
+# Notebook CDP_11, cellule 36 : Positions candidates pour les transferts
 # ======================================================================================================
 
 # 36. Positions candidates pour les transferts
@@ -1803,7 +1950,7 @@ def fusion_positions(objet, places, palette):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 37 : Volume chargé sur une palette
+# Notebook CDP_11, cellule 37 : Volume chargé sur une palette
 # ======================================================================================================
 
 # 37. Volume chargé sur une palette
@@ -1814,7 +1961,7 @@ def fusion_volume(charge):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 38 : Mesures après un transfert
+# Notebook CDP_11, cellule 38 : Mesures après un transfert
 # ======================================================================================================
 
 # 38. Mesures après un transfert
@@ -1834,7 +1981,7 @@ def fusion_mettre_a_jour(charge):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 39 : Identification des palettes équivalentes
+# Notebook CDP_11, cellule 39 : Identification des palettes équivalentes
 # ======================================================================================================
 
 # 39. Identification des palettes équivalentes
@@ -1856,7 +2003,7 @@ def normaliser_palettes_identiques(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 40 : Recherche de transferts entre palettes
+# Notebook CDP_11, cellule 40 : Recherche de transferts entre palettes
 # ======================================================================================================
 
 # 40. Recherche de transferts entre palettes
@@ -1866,7 +2013,9 @@ def fusionner_palettes(resultat, palettes, temps_limite, precision=1e-6, donnees
     """Transfère les colis sans dépasser le budget de temps indiqué."""
     from copy import deepcopy
     reference_dat = (donnees_colis if donnees_colis is not None else
-                     [o for charge in resultat["palettes"] for o in charge["colis"]])
+                     [dict(o,l=o['l_place'],w=o['w_place'],h=o['h_place'],r=o.get('r',0))
+                      for charge in resultat["palettes"] for o in charge["colis"]])
+    obligations = contraintes_regroupement(reference_dat, palettes)
     debut_fusion = perf_counter()
     temps_limite = max(0.0, float(temps_limite))
 
@@ -1920,13 +2069,25 @@ def fusionner_palettes(resultat, palettes, temps_limite, precision=1e-6, donnees
             objets = sorted(source['colis'],
                             key=lambda c: (c['l_place']*c['w_place']*c['h_place'],
                                            limites(c, 'z')[0]), reverse=True)
-            groupes = groupes_DAT(objets, reference_dat)
-            # Un échec du groupe complet n'interdit pas le transfert d'un seul colis.
-            groupes += [[o] for g in groupes if len(g)>1 for o in g]
+            # Essayer les blocs entiers, puis les transferts plus fins seulement
+            # si l'affectation complète reste conforme après le déplacement.
+            groupes = [[o for o in objets if o['id'] in ids] for _,ids,limite,_ in obligations
+                       if limite == 1 and any(o['id'] in ids for o in objets)]
+            groupes += groupes_DAT(objets, reference_dat) + [[o] for o in objets]
+            deja_vus = set()
             for groupe in groupes:
                 if budget_paire_ecoule():
                     return transferts
-                ids = {o['id'] for o in groupe}
+                ids = frozenset(o['id'] for o in groupe)
+                if ids in deja_vus:
+                    continue
+                deja_vus.add(ids)
+                if obligations:
+                    essai = [dict(c, colis=(receveuse['colis']+groupe if c is receveuse else
+                                  [o for o in source['colis'] if o['id'] not in ids] if c is source else c['colis']))
+                             for c in resultat['palettes']]
+                    if not repartition_autorisee(essai, obligations):
+                        continue
                 if not ids <= {c['id'] for c in source['colis']}:
                     continue
                 restants = [c for c in source['colis'] if c['id'] not in ids]
@@ -1965,6 +2126,8 @@ def fusionner_palettes(resultat, palettes, temps_limite, precision=1e-6, donnees
                 avant = cle_regroupements(resultat['palettes'])
                 essais = [dict(c, colis=simulation if c is receveuse else restants if c is source else c['colis'])
                           for c in resultat['palettes']]
+                if not repartition_autorisee(essais, obligations):
+                    continue
                 apres = cle_regroupements(essais)
                 if apres > avant or (regroupement_seul and apres >= avant):
                     continue
@@ -2035,17 +2198,19 @@ def fusionner_palettes(resultat, palettes, temps_limite, precision=1e-6, donnees
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 41 : Contrôle indépendant du chargement
+# Notebook CDP_11, cellule 41 : Contrôle indépendant du chargement
 # ======================================================================================================
 
 # 41. Contrôle indépendant du chargement
 # Rôle : Recalcule les contraintes depuis les entrées et les coordonnées, indépendamment des méthodes de placement.
 
-def controler_chargement_independant(resultat, colis, palettes, tolerance=1e-6):
+def controler_chargement_independant(resultat, colis, palettes, tolerance=1e-6, *, instantane_iata=False):
     from collections import Counter
     debut = perf_counter()
     erreurs = []
     entrees = {c['id']: c for c in colis}
+    # L'instantané intermédiaire contient tous les IATA à accès imposé
+    # et éventuellement des colis ordinaires de leurs blocs.
     plateaux = {p['id']: p for p in palettes}
     vus, palettes_vues = [], []
     mesures = []
@@ -2164,10 +2329,25 @@ def controler_chargement_independant(resultat, colis, palettes, tolerance=1e-6):
             if champ in charge and (not isinstance(charge[champ], Real) or
                                     not isfinite(charge[champ]) or abs(charge[champ]-attendu)>1e-5):
                 erreurs.append(f"Palette {pid} : indicateur {champ} incohérent, attendu {attendu:.6f}.")
-    # Priorité et DAT sont des objectifs de qualité, pas des contraintes de validité.
-    # Une séparation imposée par la destination, les IATA ou la capacité est autorisée.
+    # Reconstituer les affectations depuis les identifiants, sans utiliser
+    # les groupes du constructeur, son filtre de transfert ou le score VND.
+    positions = {}
+    for charge in resultat.get('palettes', []):
+        for objet in charge.get('colis', []):
+            positions.setdefault(objet.get('id'),set()).add(charge.get('id'))
+    separations = []
+    for nom,ids,limite,motif in contraintes_regroupement(colis, palettes):
+        occupees = set().union(*(positions.get(i,set()) for i in ids))
+        if len(occupees) > limite:
+            erreurs.append(f"{nom} sur {len(occupees)} palettes, maximum autorisé {limite} ({motif}).")
+        elif len(occupees)>1:
+            separations.append(dict(groupe=nom, palettes=sorted(occupees,key=str), motif=motif))
     comptes = Counter(vus)
-    erreurs.extend(f"Colis {i} : {comptes[i]} occurrence(s), attendu 1." for i in entrees if comptes[i]!=1)
+    for i,original in entrees.items():
+        if instantane_iata and i not in positions and classe(original.get('iata',0)) in (0,'A','B'):
+            continue
+        if comptes[i]!=1:
+            erreurs.append(f"Colis {i} : {comptes[i]} occurrence(s), attendu 1.")
     erreurs.extend(f"Palette {i} répétée." for i, n in Counter(palettes_vues).items() if n>1)
     for champ, attendu in (('nombre_palettes',len(palettes_vues)),
                            ('somme_hauteurs',sum(m['hauteur'] for m in mesures)),
@@ -2175,12 +2355,12 @@ def controler_chargement_independant(resultat, colis, palettes, tolerance=1e-6):
         if champ in resultat and (not isinstance(resultat[champ], Real) or
                                  not isfinite(resultat[champ]) or abs(resultat[champ]-attendu)>1e-5):
             erreurs.append(f"Indicateur {champ} incohérent, attendu {attendu}.")
-    return {'valide':not erreurs, 'erreurs':erreurs, 'mesures':mesures,
+    return {'valide':not erreurs, 'erreurs':erreurs, 'mesures':mesures, 'separations_imposees':separations,
             'duree':perf_counter()-debut}
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 42 : Hiérarchie commune de la VND
+# Notebook CDP_11, cellule 42 : Hiérarchie commune de la VND
 # ======================================================================================================
 
 # 42. Hiérarchie commune de la VND
@@ -2190,7 +2370,7 @@ def score_vnd(resultat, palettes):
     """Plus petit = meilleur : palettes, dispersion priorité, dispersion DAT,
     regroupement A, concentration, hauteur maximale, somme des hauteurs,
     contact latéral, surface au sol et sommets.
-    Les contraintes de destination et IATA sont vérifiées avant acceptation.
+    Le score ne peut lever aucune obligation physique, IATA, de destination, priorité ou DAT.
     """
     indicateurs = calculer_indicateurs(resultat, palettes)
     charges = resultat.get('palettes', [])
@@ -2218,7 +2398,7 @@ def score_vnd(resultat, palettes):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 43 : Reconstruction complète de deux palettes en une
+# Notebook CDP_11, cellule 43 : Reconstruction complète de deux palettes en une
 # ======================================================================================================
 
 # 43. Reconstruction complète de deux palettes en une
@@ -2324,7 +2504,7 @@ def reconstruire_paire_palettes(resultat, colis, palettes, temps_limite):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 44 : Boucle VND et budget commun
+# Notebook CDP_11, cellule 44 : Boucle VND et budget commun
 # ======================================================================================================
 
 # 44. Boucle VND et budget commun
@@ -2341,6 +2521,7 @@ def ameliorer_vnd(resultat, colis, palettes, temps_limite, afficher_logs=False):
     from copy import deepcopy
     debut = perf_counter()
     fin = debut+temps_limite
+    obligations = contraintes_regroupement(colis, palettes)
     courant = deepcopy(resultat)
     actualiser_chargement(courant, palettes)
     initial = controler_chargement_independant(courant, colis, palettes)
@@ -2376,6 +2557,8 @@ def ameliorer_vnd(resultat, colis, palettes, temps_limite, afficher_logs=False):
 
         def examiner(candidate):
             nonlocal controles_secondes
+            if not repartition_autorisee(candidate['palettes'], obligations):
+                return None
             actualiser_chargement(candidate, palettes)
             evaluation = score_vnd(candidate, palettes)
             if evaluation >= ancien_score:
@@ -2428,14 +2611,14 @@ def ameliorer_vnd(resultat, colis, palettes, temps_limite, afficher_logs=False):
                 b = proposition['palettes'][pb]['colis'][ib]
                 if regrouper_par_destination and pa != pb and a.get('destination', '') != b.get('destination', ''):
                     continue
-                # Les DAT peuvent être séparés si le score global y gagne,
-                # notamment pour mieux rassembler les catégories de priorité.
                 ax, ay, az = a['x'], a['y'], a['z']-a['h_place']/2
                 bx, by, bz = b['x'], b['y'], b['z']-b['h_place']/2
                 a.update(x=bx, y=by, z=bz+a['h_place']/2)
                 b.update(x=ax, y=ay, z=az+b['h_place']/2)
                 proposition['palettes'][pa]['colis'][ia] = b
                 proposition['palettes'][pb]['colis'][ib] = a
+                if pa != pb and not repartition_autorisee(proposition['palettes'], obligations):
+                    continue
                 # Vérifier les limites, masses et appuis des palettes touchées.
                 valides = True
                 for index in {pa, pb}:
@@ -2476,7 +2659,7 @@ def ameliorer_vnd(resultat, colis, palettes, temps_limite, afficher_logs=False):
 
 
 # ======================================================================================================
-# Notebook CDP_9, cellule 45 : Enchaînement complet et sauvegardes
+# Notebook CDP_11, cellule 45 : Enchaînement complet et sauvegardes
 # ======================================================================================================
 
 # 45. Enchaînement complet et sauvegardes
@@ -2488,8 +2671,12 @@ def optimiser_palettes(colis, palettes, temps_limite=60, afficher_logs=False):
     valider_donnees(colis, palettes, temps_limite)
     if colis and not palettes:
         return resultat_sans_solution('infeasible')
-    resultat = (choisir_heuristique(colis, palettes) if colis else
-                {'palettes':[], 'nombre_palettes':0, 'heuristique':{'duree':0,'positions_testees':0}})
+    try:
+        resultat = (choisir_heuristique(colis, palettes) if colis else
+                    {'palettes':[], 'nombre_palettes':0, 'heuristique':{'duree':0,'positions_testees':0}})
+    except PlacementIntrouvable as erreur:
+        return dict(resultat_sans_solution('aucun_placement_conforme_trouve'),
+                    placement_valide=False, raison=str(erreur))
     actualiser_chargement(resultat, palettes)
     temps = {'heuristique':resultat['heuristique']['duree']}
     controles = []
@@ -2498,6 +2685,12 @@ def optimiser_palettes(colis, palettes, temps_limite=60, afficher_logs=False):
         bilan['phase'] = nom
         controles.append(bilan)
         return bilan
+    if 'apres_placement_iata' in resultat:
+        partiel = controler_chargement_independant(resultat['apres_placement_iata'], colis, palettes,
+                                                   instantane_iata=True)
+        controles.append(dict(partiel, phase='placement_iata'))
+        if not partiel['valide']:
+            raise ValueError("Instantané IATA refusé. " + " ".join(partiel['erreurs']))
     bilan = verifier('heuristique')
     if not bilan['valide']:
         raise ValueError("Heuristique refusée par le contrôle indépendant :\n" +
@@ -2539,13 +2732,16 @@ def optimiser_palettes(colis, palettes, temps_limite=60, afficher_logs=False):
     resultat['options_regroupement'] = {
         'destination': regrouper_par_destination, 'priorite': regrouper_par_priorite,
         'DAT': regrouper_par_DAT}
-    partition = partition_DAT(colis)
-    groupes_par_dat = {}
-    for cle in partition.values():
-        if cle[0] == 'DAT':
-            groupes_par_dat.setdefault(cle[1], set()).add(cle[2])
+    bilan = verifier('final')
+    if not bilan['valide']:
+        raise ValueError("Chargement final refusé. " + " ".join(bilan['erreurs']))
+    resultat['separations_imposees'] = bilan['separations_imposees']
+    # Conserver aussi l'indicateur historique des DAT séparés pour incompatibilité.
     resultat['dat_separes_incompatibilite'] = {
-        dat: len(groupes) for dat, groupes in groupes_par_dat.items() if len(groupes) > 1}
+        dat:len({c['id'] for c in resultat['palettes'] for o in c['colis'] if o.get('DAT')==dat})
+        for dat in {o.get('DAT','') for o in colis} if regrouper_par_DAT and dat
+        and any(classes_iata_incompatibles(a,b) for a,b in combinations(
+                [o for o in colis if o.get('DAT')==dat],2))}
     resultat['statut'] = 'placement_valide'
     resultat['placement_valide'] = True
     # Borne évidente : une palette par destination si activée, sinon une au total.
@@ -2570,7 +2766,7 @@ def optimiser_palettes(colis, palettes, temps_limite=60, afficher_logs=False):
 #
 # Le notebook travaille en mètres, avec l'origine au centre de chaque palette et le centre des colis, et ne connaît que
 # des palettes 10k. L'application travaille en centimètres avec le coin minimal des colis. Cette partie convertit
-# d'un repère à l'autre, enchaîne les phases dans l'ordre de ``optimiser_palettes`` (cellule 45 : heuristique, VND,
+# d'un repère à l'autre, enchaîne les phases dans l'ordre de ``optimiser_palettes`` (cellule 45 : heuristique par blocs obligatoires, VND,
 # recentrage, tassement 3D, translation collective des empilements puis reprise individuelle, vérification des appuis, avec contrôle indépendant après chaque phase et restauration de la
 # dernière solution valide) et branche les règles propres à l'application sur les accroches ``HOOKS`` : colis lourd sur
 # léger, fragiles et gabarit de la palette 8 (rampe).
@@ -2833,8 +3029,10 @@ class Contexte:
         empilements, reprise individuelle (si une translation a eu lieu), vérification des appuis.
 
         Chaque phase est suivie du contrôle indépendant du notebook ; si une phase échoue au contrôle, la dernière
-        solution valide est restaurée. Lève ``RuntimeError`` si aucun essai de l'heuristique n'aboutit et ``ValueError``
-        si l'heuristique est refusée par le contrôle. Retourne un dictionnaire : ``resultat`` (format du notebook),
+        solution valide est restaurée. Lève ``PlacementIntrouvable`` (un ``RuntimeError``) si aucun placement conforme
+        aux obligations de regroupement n'est trouvé (le notebook rend alors « aucun_placement_conforme_trouve » ; aucun
+        regroupement n'est relâché) et ``ValueError`` si l'instantané IATA, l'heuristique ou le chargement final est
+        refusé par le contrôle. Retourne un dictionnaire : ``resultat`` (format du notebook),
         ``etapes`` (états ``apres_iata``, ``heuristique``, ``apres_vnd``, ``apres_recentrage``, ``finale``), ``temps``,
         ``controles``. ``temps_limite`` est le budget commun de la VND, comme dans le notebook. ``progression(phase,
         budget)`` est appelée au début de chaque phase (``heuristique``, ``vnd``, ``recentrage``, ``tassement_3d``,
@@ -2856,6 +3054,12 @@ class Contexte:
                 controles.append(bilan)
                 return bilan
 
+            if "apres_placement_iata" in etat["resultat"]:
+                partiel = controler_chargement_independant(etat["resultat"]["apres_placement_iata"], colis, palettes,
+                                                           instantane_iata=True)
+                controles.append(dict(partiel, phase="placement_iata"))
+                if not partiel["valide"]:
+                    raise ValueError("Instantané IATA refusé. " + " ".join(partiel["erreurs"][:3]))
             bilan = verifier("heuristique")
             if not bilan["valide"]:
                 raise ValueError("Heuristique refusée par le contrôle indépendant : " + " ; ".join(bilan["erreurs"][:3]))
@@ -2897,13 +3101,16 @@ class Contexte:
             resultat["regrouper_par_DAT"] = regrouper_par_DAT
             resultat["options_regroupement"] = {
                 "destination": regrouper_par_destination, "priorite": regrouper_par_priorite, "DAT": regrouper_par_DAT}
-            partition = partition_DAT(colis)
-            groupes_par_dat: dict = {}
-            for cle in partition.values():
-                if cle[0] == "DAT":
-                    groupes_par_dat.setdefault(cle[1], set()).add(cle[2])
+            bilan = verifier("final")
+            if not bilan["valide"]:
+                raise ValueError("Chargement final refusé. " + " ".join(bilan["erreurs"][:3]))
+            resultat["separations_imposees"] = bilan["separations_imposees"]
+            # Conserver aussi l'indicateur historique des DAT séparés pour incompatibilité.
             resultat["dat_separes_incompatibilite"] = {
-                dat: len(g) for dat, g in groupes_par_dat.items() if len(g) > 1}
+                dat: len({c["id"] for c in resultat["palettes"] for o in c["colis"] if o.get("DAT") == dat})
+                for dat in {o.get("DAT", "") for o in colis} if regrouper_par_DAT and dat
+                and any(classes_iata_incompatibles(a, b) for a, b in combinations(
+                    [o for o in colis if o.get("DAT") == dat], 2))}
             temps["controles"] = sum(c["duree"] for c in controles)
             temps["total"] = perf_counter() - debut_global
             etapes["finale"] = deepcopy(resultat)

@@ -13,7 +13,9 @@ def test_trop_de_colis_pour_les_emplacements_libres_est_une_erreur_et_non_un_sil
     """Un seul emplacement libre (le 9), deux palettes de fret : la palette en trop n'a pas d'emplacement et la vérification
     le dit ; le fret n'est pas réparti entre plusieurs avions."""
     lot = [Colis(f"l{i}", 120, 80, 100, 200) for i in range(40)]
-    res = optimiser(lot, Parametres(temps_limite=3, emplacements_indisponibles=[1, 2, 3, 4, 5, 6, 7, 8]))
+    # sans regroupement obligatoire par priorité (les 40 colis seraient limités à la borne de masse : voir test_cdp11)
+    res = optimiser(lot, Parametres(temps_limite=3, emplacements_indisponibles=[1, 2, 3, 4, 5, 6, 7, 8],
+                                    regrouper_par_priorite=False))
     assert not res.non_places and len(res.palettes) >= 2
     assert sum(1 for p in res.palettes if p.emplacements) == 1
     msgs = erreurs(res, "positions")

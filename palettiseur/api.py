@@ -55,7 +55,7 @@ EXEMPLES = [
                     "dangereuses (classes 9, 3 et 2.2)."},
     {"cle": "cdp", "titre": "CDP – 54 colis du notebook",
      "description": "Les 54 colis de la cellule 2 du notebook (numéros à 4 chiffres, DAT, catégories A et B) avec ses "
-                    "paramètres (CDP_9), sans le gabarit de la palette 8."},
+                    "paramètres (CDP_11), sans le gabarit de la palette 8."},
     {"cle": "iata", "titre": "Mixte – matières dangereuses, armement et BIPAL",
      "description": "Liste variée : classes IATA incompatibles, armement, fragiles et un colis de 3 m."},
 ]
@@ -253,6 +253,58 @@ def placer_en_optimisant(avions: list[dict], liste_colis: list[dict], progressio
                         + [{"colis": c.numero, "avion": k + 1, "palette": None, "mode": "non_places", "motif": motif}
                            for c, motif, k in bilan["non_places"]]}
     return {"avions": sortie, "ajout": resume}
+
+
+MOTIF_MODIFIE = ("caractéristiques modifiées après le calcul : retiré de sa palette, à replacer (choix en tête des "
+                 "colis non placés)")
+
+
+def retirer_colis(avions: list[dict], numeros: list[str], a_replacer: list[dict] | None = None,
+                  progression=None) -> dict:
+    """Retire des colis (numéros d'unités) d'un résultat : chaque palette qui les portait est confectionnée de nouveau,
+    seule, sans eux, par la méthode du notebook ; les autres palettes ne changent pas. Les colis retirés quittent aussi
+    les non placés. ``a_replacer`` : colis modifiés (unités, avec leurs nouvelles caractéristiques) à remettre parmi les
+    non placés de l'avion où ils étaient, avec le motif ``MOTIF_MODIFIE``. Retourne les résultats mis à jour et le bilan
+    du retrait."""
+    if not avions:
+        raise ValueError("aucun calcul à modifier")
+    numeros = {str(n) for n in numeros}
+    etats = _etats_avions(avions)
+    bilan = flotte.retirer_colis(etats, numeros, progression=progression)
+    avion_de = {n: k for n, k, _ in bilan["retires"]}
+    for k, a in enumerate(avions):
+        for n in a.get("non_places", []):
+            avion_de.setdefault(n["colis"].get("numero"), k)
+    modifies = colis_depuis_liste(a_replacer or [])
+    non_places: dict[int, list] = {}
+    for c in modifies:
+        base = c.numero.rsplit("-", 1)[0]
+        k = avion_de.get(c.numero, next((j for n, j in avion_de.items() if n.rsplit("-", 1)[0] == base),
+                                        len(avions) - 1))
+        non_places.setdefault(k, []).append((c, MOTIF_MODIFIE))
+    journal = {}
+    modes = {"recalculee": "confectionnée de nouveau, seule, par la méthode du notebook",
+             "retrait": "disposition gardée (le recalcul de la palette seule n'a pas abouti)", "vide": "vide, retirée"}
+    for k in range(len(avions)):
+        retires = sorted({n for n, j, _ in bilan["retires"] if j == k})
+        if retires:
+            palettes = "; ".join(f"palette {num} {modes[mode]}" for j, num, mode in bilan["palettes"] if j == k)
+            journal[k] = {"phase": 6, "titre": "Colis retirés après le calcul", "duree": round(bilan["duree"], 2),
+                          "ignoree": False,
+                          "texte": f"{len(retires)} colis retiré(s) : {', '.join(retires)} ; {palettes}. Les autres "
+                                   "palettes n'ont pas changé."}
+    sortie = _avions_completes(avions, etats, numeros | {c.numero for c in modifies}, non_places, journal)
+    resume = {"retires": len(bilan["retires"]), "duree": round(bilan["duree"], 2), "a_replacer": len(modifies),
+              "palettes": [{"avion": k + 1, "palette": num, "mode": mode} for k, num, mode in bilan["palettes"]]}
+    return {"avions": sortie, "retrait": resume}
+
+
+def demarrer_retrait(avions: list[dict], numeros: list[str], a_replacer: list[dict] | None = None) -> dict:
+    """Lance ``retirer_colis`` dans un fil, comme un calcul ; ``etat_optimisation`` donne l'avancement."""
+    if not avions:
+        raise ValueError("aucun calcul à modifier")
+    budget = Parametres.depuis_dict(avions[0].get("parametres")).temps_limite
+    return _demarrer(budget, len(avions), lambda progression: retirer_colis(avions, numeros, a_replacer, progression))
 
 
 # ---------------------------------------------------------------------------

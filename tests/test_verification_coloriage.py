@@ -115,7 +115,9 @@ def test_positions_selon_passagers():
 
 
 def test_plan_de_la_soute_et_emplacements_des_palettes():
-    p = Parametres(moteur="heuristique", temps_limite=0.3, emplacements_indisponibles=[1, 9])
+    # sans regroupement obligatoire par priorité : trois colis de 2 x 2 m ne tiennent pas sur une palette, mais rien ne
+    # le démontre (borne d'une palette) ; ce test porte sur les emplacements
+    p = Parametres(moteur="heuristique", temps_limite=0.3, emplacements_indisponibles=[1, 9], regrouper_par_priorite=False)
     res = optimiser([Colis(f"c{i}", 200, 200, 120, 300) for i in range(3)], p)
     assert len(res.palettes) >= 2
     # les palettes prennent les emplacements libres de la soute dans l'ordre : le 1 est indisponible, on commence au 2

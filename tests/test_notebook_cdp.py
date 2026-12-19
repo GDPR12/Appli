@@ -1,5 +1,6 @@
-"""Moteur du notebook CDP_7 (``notebook_cdp.py``) : parité avec le notebook, regroupement par DAT, catégories A et B,
-règles de l'application branchées sur le code du notebook, repli vers le moteur de l'application."""
+"""Moteur du notebook (``notebook_cdp.py``, CDP_11) : parité avec le notebook, regroupements obligatoires par priorité et
+par DAT, catégories A et B, règles de l'application branchées sur le code du notebook, repli vers le moteur de
+l'application."""
 
 import random
 
@@ -7,7 +8,7 @@ import pytest
 
 from conftest import REGLES_PROJET
 from palettiseur import api, notebook_cdp, optimisation as opt
-from palettiseur.dat import partition
+from palettiseur import dat
 from palettiseur.geometrie import cotes_visibles
 from palettiseur.iata import classe as classe_de, classe_application, classe_notebook, regles
 from palettiseur.modeles import Colis, Parametres
@@ -53,9 +54,10 @@ def test_pipeline_complet_sur_l_exemple_du_notebook():
     assert erreurs(res) == []
     n = [len(e.palettes) for e in res.etapes[1:]]
     assert n[0] == 2 and n[1] <= n[0] and n[2] == n[1] == n[3]            # la VND ne dégrade pas le nombre de palettes
-    assert "essai 1" in res.journal[0]["texte"] and "Essai retenu : 1" in res.journal[0]["texte"]      # CDP_9 : contact latéral
-    # regroupement par DAT respecté : aucun DAT n'est réparti sur plusieurs palettes sauf scission par incompatibilité
-    assert not [m for m in verifier(res) if m.code == "dat_reparti"]
+    assert "essai 1" in res.journal[0]["texte"] and "Essai retenu : 1" in res.journal[0]["texte"]      # contact latéral
+    assert "regroupements obligatoires (jamais relâchés) : priorité et DAT" in res.journal[0]["texte"]
+    # regroupements obligatoires respectés : aucun groupe sur plus de palettes que sa limite
+    assert not [m for m in verifier(res) if m.code == "regroupement"]
 
 
 # --------------------------------------------------------------------------- catégories A et B, DAT
@@ -97,18 +99,22 @@ def test_les_colis_iata_touchent_une_extremite_de_l_axe_x():
                                abs(o["x"] + o["l_place"] / 2 - palette["L"] / 2)) < 1e-6
 
 
-def test_partition_par_dat_comme_le_notebook():
-    lot = [Colis("1", 10, 10, 10, 1, classe="ARME", dat="D1"), Colis("2", 10, 10, 10, 1, classe="SECU", dat="D1"),
-           Colis("3", 10, 10, 10, 1, classe="ARME", dat="D1"), Colis("4", 10, 10, 10, 1, dat="D1"),
-           Colis("5", 10, 10, 10, 1, dat="D2"), Colis("6", 10, 10, 10, 1, dat="D2"), Colis("7", 10, 10, 10, 1)]
-    cles = partition(lot, R)
-    par_numero = {c.numero: cles[id(c)] for c in lot}
-    # D1 : A et B incompatibles -> deux sous-groupes ; l'ordinaire rejoint le premier groupe compatible
-    assert par_numero["1"] == par_numero["3"] == par_numero["4"] and par_numero["2"] != par_numero["1"]
-    assert par_numero["1"][:2] == ("DAT", "D1") and par_numero["2"][:2] == ("DAT", "D1")
-    assert par_numero["5"] == par_numero["6"] == ("DAT", "D2", 0, "", 4)              # + destination et priorité (CDP_8)
-    assert par_numero["7"] == ("colis", "7")                                   # sans DAT : indépendant
-    assert all(c[0] == "colis" for c in partition(lot, R, regrouper=False).values())
+def test_obligations_de_l_application_sont_celles_du_notebook():
+    """``dat.obligations`` (moteur de relais, ajouts, vérification) calcule les mêmes groupes et les mêmes limites que
+    ``contraintes_regroupement`` du notebook, sur les colis convertis par ``Contexte``."""
+    lot, p = lot_cdp()
+    a_placer, _ = opt._preparer(lot, p)
+    ctx = notebook_cdp.Contexte(a_placer, p, R, extras=False)
+    with ctx.actif():
+        du_notebook = notebook_cdp.contraintes_regroupement(ctx.colis_nb, ctx.palettes_nb)
+    numero = {id(c): ident for ident, c in ctx.par_id.items()}
+    miennes = dat.obligations(lot, p)
+    assert [(o.nom, frozenset(numero[i] for i in o.colis), o.limite, o.raison) for o in miennes] == list(du_notebook)
+    assert ("Priorité 1 (sans destination)", 2, "IATA") in [(o.nom, o.limite, o.raison) for o in miennes]
+    assert any(o.limite == 1 and o.raison == "groupe indivisible" for o in miennes)
+    # options désactivées : plus aucune obligation
+    sans = Parametres.depuis_dict(dict(p.vers_dict(), regrouper_par_priorite=False, regrouper_par_dat=False))
+    assert dat.obligations(lot, sans) == []
 
 
 def test_un_dat_compatible_reste_sur_une_palette():
@@ -124,7 +130,7 @@ def test_un_dat_compatible_reste_sur_une_palette():
         for pl in pal.placements:
             par_dat.setdefault(pl.colis.dat, set()).add(pal.numero)
     assert all(len(v) == 1 for v in par_dat.values())
-    assert not [m for m in verifier(res) if m.code == "dat_reparti"]
+    assert not [m for m in verifier(res) if m.code == "regroupement"]
 
 
 def test_un_dat_conflictuel_est_divise_en_groupes_compatibles():
@@ -134,20 +140,37 @@ def test_un_dat_conflictuel_est_divise_en_groupes_compatibles():
     assert res.moteur == "notebook" and erreurs(res) == []
     assert len(res.palettes) == 2                                              # armes d'un côté, pièce de sécurité de l'autre
     assert "1 DAT séparés" in res.journal[0]["texte"]
-    assert not [m for m in verifier(res) if m.code == "dat_reparti"]           # sous-groupes compatibles respectés
+    assert "DAT X (sans destination) sur 2 palettes (IATA)" in res.journal[0]["texte"]          # séparation imposée
+    assert not [m for m in verifier(res) if m.code == "regroupement"]          # limite de 2 palettes respectée
 
 
-def test_un_dat_trop_gros_est_reparti_puis_signale():
-    """CDP_8 : le regroupement par DAT est une préférence. Un DAT trop volumineux pour une palette est réparti par le
-    notebook lui-même, sans relâcher l'option ni changer de moteur ; la vérification le signale en avertissement."""
-    lot = [Colis(f"g{i}", 200, 150, 100, 900, dat="GROS") for i in range(5)]      # 4,5 t : plus d'une palette
-    res = opt.optimiser(lot, Parametres(temps_limite=3))
+def test_un_dat_trop_lourd_pour_une_palette_peut_en_occuper_deux():
+    """CDP_11 : un DAT trop lourd pour une palette a une limite de deux palettes (masse) ; le notebook le répartit sans
+    rien relâcher et la vérification ne signale rien. Sans le regroupement, aucune limite."""
+    lot = [Colis(f"g{i}", 100, 80, 60, 1000, dat="GROS") for i in range(5)]      # 5 t : plus d'une palette
+    p = Parametres(temps_limite=3)
+    assert [(o.nom, o.limite, o.raison) for o in dat.obligations(lot, p) if o.nom.startswith("DAT")] == [
+        ("DAT GROS (sans destination)", 2, "masse")]
+    res = opt.optimiser(lot, p)
     assert res.moteur == "notebook" and not res.non_places and erreurs(res) == []
-    assert len(res.palettes) >= 2 and "impossible avec les règles actuelles" not in res.journal[0]["texte"]
-    reparti = [m for m in verifier(res) if m.code == "dat_reparti"]
-    assert reparti and all(m.niveau == "avertissement" for m in reparti)        # le plan le signale
-    sans = opt.optimiser(lot, Parametres(temps_limite=3, regrouper_par_dat=False))
-    assert not [m for m in verifier(sans) if m.code == "dat_reparti"]
+    assert len(res.palettes) == 2 and "DAT GROS (sans destination) sur 2 palettes (masse)" in res.journal[0]["texte"]
+
+
+def test_la_verification_signale_un_groupe_reparti_en_erreur():
+    """Un DAT qui tient sur une palette (limite 1) mais réparti sur deux est une erreur du plan."""
+    from palettiseur.modeles import Palette, Placement, Resultat
+    p = Parametres()
+    t = p.types_palettes()[0]
+    a, b = Colis("a", 50, 40, 30, 20, dat="D"), Colis("b", 50, 40, 30, 20, dat="D")
+    res = Resultat([Palette(1, t, [Placement(a, 0, 0, 0, 50, 40, 30)], "soute", [1]),
+                    Palette(2, t, [Placement(b, 0, 0, 0, 50, 40, 30)], "soute", [2])], [], p)
+    messages = [m for m in verifier(res) if m.code == "regroupement"]
+    assert [m.niveau for m in messages] == ["erreur", "erreur"]            # le DAT et la priorité (même groupe)
+    assert any("DAT D (sans destination) : réparti sur 2 palettes (1, 2), maximum autorisé 1 (groupe indivisible)"
+               in m.message for m in messages)
+    assert sorted(messages[0].colis) == ["a", "b"]
+    p2 = Parametres(regrouper_par_dat=False, regrouper_par_priorite=False)
+    assert not [m for m in verifier(Resultat(res.palettes, [], p2)) if m.code == "regroupement"]
 
 
 # --------------------------------------------------------------------------- règles de l'application, repli
@@ -203,7 +226,9 @@ def test_palettes_aux_caracteristiques_differentes_dans_le_notebook():
     """Palettes non identiques : chaque emplacement donne au notebook ses propres M, L, W, H ; les autres gardent
     celles de leur zone, et chaque palette du résultat porte le numéro de l'emplacement dont elle a les caractéristiques."""
     lot = [Colis(f"c{i}", 100, 100, 100, 400) for i in range(7)]
-    p = Parametres(temps_limite=1, palettes_identiques=False,
+    # Sans le regroupement obligatoire par priorité : les 7 colis (2,8 t) formeraient un groupe limité à une palette,
+    # impossible à tenir quand l'emplacement 1 ne porte que 800 kg (le notebook ne trouve alors aucun placement conforme).
+    p = Parametres(temps_limite=1, palettes_identiques=False, regrouper_par_priorite=False,
                    emplacements_modifies={1: {"masse_max": 800}, 3: {"masse_max": 500, "hauteur_max": 150}, 8: {"masse_max": 600}})
     ctx = notebook_cdp.Contexte(opt._preparer(lot, p)[0], p, R)
     assert [(q["M"], q["H"]) for q in ctx.palettes_nb[:9]] == [

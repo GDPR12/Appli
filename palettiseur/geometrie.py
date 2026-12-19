@@ -10,7 +10,7 @@ TOL_VISIBLE = 1e-5  # cm : tolérance des projections et des dépassements pour 
 
 
 def orientations(colis: Colis) -> list[tuple[float, float, float]]:
-    """Dimensions (dx, dy, dz) possibles d'un colis, comme ``heuristique_orientations`` du notebook CDP_9 : un colis
+    """Dimensions (dx, dy, dz) possibles d'un colis, comme ``heuristique_orientations`` du notebook CDP_11 : un colis
     non gerbable (r = 1) garde sa hauteur saisie verticale et ne tourne que d'un quart de tour autour de la verticale ;
     un colis gerbable (r = 0) peut aussi être couché (six orientations). Le sens saisi vient en premier ; les doublons
     (faces carrées) sont supprimés en gardant l'ordre.
@@ -113,7 +113,7 @@ def cotes_visibles(p: Placement, autres: list[Placement], axe: str = "y",
     """Côtés depuis lesquels le colis ``p`` reste visible : ``"gauche"`` (coordonnée minimale sur ``axe``) et/ou
     ``"droite"`` (coordonnée maximale).
 
-    Règle du notebook CDP_9 (``cotes_accessibles_iata``, sur l'axe x par défaut) : un autre colis ne masque ``p``
+    Règle du notebook CDP_11 (``cotes_accessibles_iata``, sur l'axe x par défaut) : un autre colis ne masque ``p``
     que si leurs projections se chevauchent à la fois selon l'autre axe horizontal et selon z ; il masque alors le
     côté vers lequel il dépasse de ``p`` sur l'axe des côtés. Un colis côte à côte sur l'autre axe, ou à un autre
     niveau en z, ne masque rien.

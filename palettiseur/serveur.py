@@ -116,6 +116,9 @@ class Gestionnaire(BaseHTTPRequestHandler):
                 return self._json(api.ajouter_colis(corps.get("avions", []), corps.get("colis", [])))
             if chemin == "/api/placer_optimise_demarrer":
                 return self._json(api.demarrer_placement_optimise(corps.get("avions", []), corps.get("colis", [])))
+            if chemin == "/api/retirer_demarrer":
+                return self._json(api.demarrer_retrait(corps.get("avions", []), corps.get("numeros", []),
+                                                       corps.get("a_replacer", [])))
             if chemin == "/api/importer":
                 return self._json(api.importer_texte(corps.get("texte", "")))
             if chemin == "/api/importer_cargo":

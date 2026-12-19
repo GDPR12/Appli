@@ -791,18 +791,21 @@ def test_memo_separation_iata_et_codes_oaci(app):
     assert page.is_hidden("#dlg-memo") and page.locator("#liste-oaci option").count() == 47
 
 
-def ajouter_au_formulaire(page, numero, longueur, largeur, hauteur, masse):
+def ajouter_au_formulaire(page, numero, longueur, largeur, hauteur, masse, priorite=None):
     """Saisit un colis dans le formulaire et le valide avec la touche Entrée."""
     page.fill("#f-numero", numero)
     for champ, valeur in (("longueur", longueur), ("largeur", largeur), ("hauteur", hauteur), ("masse", masse)):
         page.fill(f"#f-{champ}", str(valeur))
+    if priorite is not None:
+        page.select_option("#f-priorite", str(priorite))
     page.press("#f-masse", "Enter")
 
 
 def test_liste_surbrillance_et_colis_non_places(app):
     """Clic dans la liste : surbrillance du colis en 3D. Colis ajoutés après le calcul : en bas de la liste, sous une
     ligne de séparation, avec trois choix (refaire le calcul, placer sans recalcul, optimiser sans toucher aux palettes
-    calculées). Plan de la soute : rangée de palettes centrée sur l'axe du fuselage."""
+    calculées). Colis supprimé ou modifié après le calcul : il quitte le chargement, sa palette seule est recalculée.
+    Plan de la soute : rangée de palettes centrée sur l'axe du fuselage."""
     page, serveur = app
     page.set_viewport_size({"width": 1480, "height": 1100})
     page.goto(serveur.url)
@@ -861,9 +864,10 @@ def test_liste_surbrillance_et_colis_non_places(app):
     assert page.evaluate("window.palettiseur.etat.avions[0].palettes.length") == 1
     assert page.locator("tr.entete-non-places").count() == 0 and page.evaluate("window.palettiseur.etat.colis.length") == 12
 
-    # 4. placer en optimisant : nouvelle palette sur un emplacement libre, la palette calculée ne change pas
+    # 4. placer en optimisant : nouvelle palette sur un emplacement libre, la palette calculée ne change pas (priorité
+    #    « Immédiat » : la priorité « Routine » de la palette 1 doit, depuis CDP_11, rester sur une palette)
     for k in range(1, 4):
-        ajouter_au_formulaire(page, f"G{k}", 120, 100, 90, 80)
+        ajouter_au_formulaire(page, f"G{k}", 120, 100, 90, 80, priorite=2)
     avant = page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0].placements)")
     page.click("[data-non-places='optimiser']")
     page.wait_for_function("window.palettiseur.etat.indexColis['G3'] !== undefined && !document.querySelector('#btn-optimiser').disabled",
@@ -881,7 +885,45 @@ def test_liste_surbrillance_et_colis_non_places(app):
     largeur = float(page.get_attribute("#plan-bilan svg.plan-soute", "viewBox").split()[2])
     assert cadres[0][0] == 92 and largeur - 8 - (cadres[-1][0] + 78) == 8        # 8 de marge après la dernière
 
-    # 6. refaire le calcul : tout est recalculé avec le nouveau colis
+    # 6. supprimer un colis placé : il quitte aussi le chargement ; seule sa palette est recalculée
+    p1 = page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0])")
+    ligne_g3 = page.locator("#table-colis tr.ligne-colis", has=page.locator("[data-champ='numero'][value='G3']"))
+    ligne_g3.locator("[data-action='supprimer']").click()
+    page.wait_for_function("window.palettiseur.etat.indexColis['G3'] === undefined && !document.querySelector('#btn-optimiser').disabled",
+                           timeout=120000)
+    palettes = page.evaluate("window.palettiseur.etat.avions[0].palettes.map(p => [p.numero, p.emplacements, p.placements.map(q => q.colis.numero).sort()])")
+    assert palettes[1] == [2, [2], ["G1", "G2"]]
+    assert page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0])") == p1
+    assert "Colis G3 supprimé : retiré du chargement (P2 recalculée seule)" in page.inner_text("#notification")
+    assert page.evaluate("window.palettiseur.etat.colis.length") == 14 and page.is_hidden("#bilan-perime")
+    assert page.evaluate("window.palettiseur.etat.avions[0].journal.at(-1).titre") == "Colis retirés après le calcul"
+
+    # 7. modifier un colis placé : il quitte sa palette (recalculée seule) et rejoint les non placés, en bas de la liste
+    masse_g2 = page.locator("#table-colis tr.ligne-colis", has=page.locator("[data-champ='numero'][value='G2']")).locator("[data-champ='masse']")
+    masse_g2.fill("95")
+    masse_g2.press("Tab")
+    page.wait_for_function("window.palettiseur.etat.indexColis['G2'] === undefined && !document.querySelector('#btn-optimiser').disabled",
+                           timeout=120000)
+    palettes = page.evaluate("window.palettiseur.etat.avions[0].palettes.map(p => [p.numero, p.placements.map(q => q.colis.numero).sort()])")
+    assert palettes == [[1, palettes[0][1]], [2, ["G1"]]] and len(palettes[0][1]) == 13
+    assert page.evaluate("JSON.stringify(window.palettiseur.etat.avions[0].palettes[0])") == p1
+    ordre = page.evaluate("""[...document.querySelectorAll('#table-colis tbody tr')].map(t =>
+        t.classList.contains('entete-non-places') ? '---' : t.querySelector('[data-champ=numero]').value)""")
+    assert ordre[-2:] == ["---", "G2"] and "Non placés : 1 colis" in page.inner_text("tr.entete-non-places")
+    non_place = page.evaluate("window.palettiseur.etat.avions[0].non_places.map(n => [n.colis.numero, n.colis.masse, n.motif])")
+    assert non_place == [["G2", 95, "caractéristiques modifiées après le calcul : retiré de sa palette, à replacer (choix en tête des colis non placés)"]]
+    assert "Colis G2 modifié : retiré du chargement (P2 recalculée seule), à replacer en bas de la liste" in page.inner_text("#notification")
+    page.locator("section.carte.liste .table-defilante").evaluate("e => e.scrollTop = e.scrollHeight")
+    capturer(page, "colis_modifie", page.locator("section.carte.liste"))
+    # le numéro ou le commentaire changent sans recalcul : reportés tels quels dans le chargement
+    numero_n1 = page.locator("#table-colis tr.ligne-colis [data-champ='numero'][value='N1']")
+    numero_n1.fill("N1-bis")
+    numero_n1.press("Tab")
+    assert page.evaluate("window.palettiseur.etat.indexColis['N1-bis']") == {"avion": 0, "palette": 1}
+    assert page.evaluate("window.palettiseur.etat.indexColis['N1']") is None
+    assert page.evaluate("document.querySelector('#btn-optimiser').disabled") is False
+
+    # 8. refaire le calcul : tout est recalculé avec le nouveau colis
     ajouter_au_formulaire(page, "R1", 50, 50, 50, 20)
     page.click("[data-non-places='recalculer']")
     page.wait_for_selector("#dlg-avions[open]", timeout=60000)

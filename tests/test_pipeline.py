@@ -73,8 +73,9 @@ def test_construction_ne_cree_jamais_de_lourd_sur_leger_par_porte_a_faux():
     lot = [Colis(f"C{i}", rng.randint(25, 100), rng.randint(25, 80), rng.randint(15, 70), rng.randint(3, 120),
                  emballage=rng.choice(["", "bois", "carton"]), classe=rng.choice(["", "", "", "", "", "3", "5.1", "8", "ARME", "SECU"]),
                  fragile=rng.random() < 0.04) for i in range(300)]
-    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, positions_soute=20))
-    # 300 colis dépassent les 9 emplacements de l'avion : on ne juge ici que les règles de palettisation
+    res = opt.optimiser(lot, Parametres(moteur="heuristique", temps_limite=1.0, positions_soute=20, regrouper_par_priorite=False))
+    # 300 colis dépassent les 9 emplacements de l'avion : on ne juge ici que les règles de palettisation (sans le
+    # regroupement obligatoire par priorité, qui limiterait les 300 colis à la borne de masse et de volume)
     assert [m for m in verifier(res) if m.niveau == "erreur" and m.code != "positions"] == []
 
 

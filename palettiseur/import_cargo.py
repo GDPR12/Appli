@@ -17,13 +17,13 @@ Pour chaque ligne :
 
 - **numéro du colis** : les 4 derniers chiffres du numéro de série (dernière colonne) ; le numéro complet est
   conservé dans le champ « référence » ;
-- **DAT** : la chaîne complète de ``Cargo Nat Ref 1``, sans troncature (regroupement de
-  préférence par DAT du notebook CDP_9) ;
+- **DAT** : la chaîne complète de ``Cargo Nat Ref 1``, sans troncature (regroupement
+  obligatoire par DAT du notebook CDP_11) ;
 - **classe** : la classe IATA de ``Class/Div`` ; à défaut, ``ARME`` (catégorie A du notebook, ``WEAPONS``) ou ``SECU``
   (catégorie B, ``WEAPONRY SECURITY PARTS``) reconnus dans la désignation (règles de ``data/import_cargo.json``) ;
 - **emballage** : la matière déduite de ``Type of Packing`` (carton, bois…), conservée à titre d'information : elle ne
   change pas le placement des colis ;
-- **destination** : la colonne ``Arrival`` ; une seule destination par palette (notebook CDP_9) ;
+- **destination** : la colonne ``Arrival`` ; une seule destination par palette (notebook CDP_11) ;
 - **priorité** : « routine » (4) par défaut, ou la colonne ``Priority`` si le fichier en a une ;
 - **non gerbable** : coché pour les colis qui ont une classe IATA (ils restent debout), décoché sinon ;
 - **munition** : cochée pour la classe 1.4S ;

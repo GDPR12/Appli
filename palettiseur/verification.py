@@ -12,7 +12,7 @@ from dataclasses import dataclass, asdict
 from itertools import combinations
 
 from . import avion
-from .dat import partition as dat_partition
+from . import dat
 from .geometrie import cotes_visibles, en_contact, fautes_munitions, orientations, se_chevauchent, supports, taux_support
 from .iata import ReglesSeparation, classe as classe_de, regles as regles_par_defaut
 from .modeles import Palette, Parametres, Resultat
@@ -97,7 +97,7 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
     if pal.type.code == "TRIPAL" and len(pls) > 1:
         msgs.append(Message("erreur", "tripal", f"Palette {n} (TRIPAL) : {len(pls)} colis, alors qu'une TRIPAL ne porte que "
                             "l'objet qui l'exige.", n, [p.colis.numero for p in pls]))
-    # Destination : une seule par palette (CDP_9, si le regroupement par destination est activé). Un colis sans
+    # Destination : une seule par palette (CDP_11, si le regroupement par destination est activé). Un colis sans
     # destination (ajouté sans recalcul) ne compte pas.
     destinations = sorted({p.colis.destination for p in pls if p.colis.destination})
     if params.regrouper_par_destination and len(destinations) > 1:
@@ -146,27 +146,19 @@ def verifier_palette(pal: Palette, params: Parametres, regles: ReglesSeparation)
     return msgs
 
 
-def _verifier_dat(resultat: Resultat, params: Parametres, regles: ReglesSeparation) -> list[Message]:
-    """Regroupement par DAT (notebook CDP_9) : préférence, signalée quand un groupe est réparti sur plusieurs palettes."""
-    if not params.regrouper_par_dat:
-        return []
+def _verifier_regroupements(resultat: Resultat, params: Parametres) -> list[Message]:
+    """Obligations de regroupement (notebook CDP_11) : chaque priorité et chaque DAT tiennent sur au plus le nombre de
+    palettes que justifie une règle supérieure (masse, volume, encombrement au sol, colis incompatibles deux à deux).
+    Un groupe réparti sur davantage de palettes est une erreur."""
     placements = [(pal.numero, pl.colis) for pal in resultat.palettes for pl in pal.placements]
-    cles = dat_partition([c for _, c in placements], regles, True, params.regrouper_par_destination,
-                         params.regrouper_par_priorite)
-    destinations: dict[tuple, dict[int, list[str]]] = {}
-    for numero, c in placements:
-        cle = cles[id(c)]
-        if cle[0] == "DAT":
-            destinations.setdefault(cle, {}).setdefault(numero, []).append(c.numero)
-    msgs = []
-    for cle, par_palette in destinations.items():
-        if len(par_palette) > 1:
-            colis = [numero for liste in par_palette.values() for numero in liste]
-            msgs.append(Message("avertissement", "dat_reparti",
-                                f"DAT {cle[1]} : réparti sur les palettes {', '.join(map(str, sorted(par_palette)))}. Le "
-                                "regroupement par DAT est une préférence (CDP_9) : le nombre de palettes et la priorité "
-                                "passent avant.", None, colis))
-    return msgs
+    if not placements:
+        return []
+    obligs = dat.obligations([c for _, c in placements], params)
+    affectation = {id(c): numero for numero, c in placements}
+    numeros = {id(c): c.numero for _, c in placements}
+    return [Message("erreur", "regroupement", dat.libelle(o, palettes), None,
+                    sorted(numeros[i] for i in o.colis))
+            for o, palettes in dat.depassements(obligs, affectation)]
 
 
 def verifier(resultat: Resultat, regles: ReglesSeparation | None = None) -> list[Message]:
@@ -177,7 +169,7 @@ def verifier(resultat: Resultat, regles: ReglesSeparation | None = None) -> list
         msgs.extend(verifier_palette(pal, params, regles))
     for c, motif in resultat.non_places:
         msgs.append(Message("erreur", "non_place", f"Colis {c.numero} non palettisé : {motif}.", None, [c.numero]))
-    msgs.extend(_verifier_dat(resultat, params, regles))
+    msgs.extend(_verifier_regroupements(resultat, params))
 
     # Contraintes de l'avion
     bilan = avion.bilan(resultat)

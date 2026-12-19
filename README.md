@@ -4,7 +4,7 @@ Application Windows (Python + interface web locale) qui aide les agents du trans
 **confectionner les palettes 10k d'un A400M** : saisie des colis, répartition automatique sur le minimum de
 palettes en respectant les contraintes du projet, visualisation 3D interactive, fiches palette imprimables.
 
-Le moteur de calcul est celui du **notebook `CDP_9`**, dont le code est repris tel quel : heuristique à six essais qui
+Le moteur de calcul est celui du **notebook `CDP_11`**, dont le code est repris tel quel : heuristique à six essais qui
 favorise le **contact latéral** entre colis, **VND** (reconstruction de deux palettes en une, transferts entre palettes,
 replacements plus bas, échanges), recentrage, tassement en trois dimensions, **translation des empilements** vers le centre
 et vérification des appuis, avec un contrôle indépendant après chaque phase. **Les paramètres par défaut sont ceux de la cellule 2 du notebook** (regroupement
@@ -14,15 +14,19 @@ que des tests vérifient en exécutant le notebook lui-même (voir [Parité avec
 règles propres au projet sont des options en plus (couloir de 14 cm, colis lourd jamais sur un colis plus léger, fragiles) ;
 seul le **gabarit de la palette 8** (consigne du croquis du projet, voir [Gabarit de la palette 8](#gabarit-de-la-palette-8)) est
 actif par défaut, et il ne concerne que cet emplacement de la rampe.
-**La méthode d'optimisation est celle du notebook, exécutée à la lettre** : ce n'est pas un paramètre. La **matière d'emballage** n'intervient pas dans le placement, comme dans le notebook. Comme dans CDP_9,
-une palette ne porte qu'**une destination**, puis les colis d'une même **priorité** (AOG, Immédiat, Urgent, Routine) et
-d'un même **DAT** sont regroupés de préférence ; les armes et pièces de sécurité sont les catégories **A** et **B** du
+**La méthode d'optimisation est celle du notebook, exécutée à la lettre** : ce n'est pas un paramètre. La **matière d'emballage** n'intervient pas dans le placement, comme dans le notebook. Comme dans CDP_11,
+une palette ne porte qu'**une destination**, et le regroupement par **priorité** (AOG, Immédiat, Urgent, Routine) et par
+**DAT** est une **obligation, jamais relâchée** : chaque priorité et chaque DAT tiennent sur le nombre minimal de palettes
+que justifie une règle supérieure (masse, volume, encombrement au sol, colis incompatibles deux à deux), dans le calcul
+comme dans les ajouts, et la vérification signale toute infraction en erreur (voir [Regroupements obligatoires](#regroupements-obligatoires)) ; les armes et pièces de sécurité sont les catégories **A** et **B** du
 notebook (jamais sur la même palette, armes groupées de préférence). Chaque colis peut être **non gerbable** (il reste
 debout) ou une **munition** (au sol, chargée en dernier). Une **cargo list modifiée ou brute** (`.xlsx` ou `.ods`) s'importe
 directement et ses colis se corrigent dans une fenêtre avant validation. Si le fret ne tient pas dans un avion, il est
 réparti sur **plusieurs avions** selon les priorités. Les colis ajoutés après un calcul se rangent en bas de la liste,
 avec les **non placés** : on choisit de refaire le calcul, de les placer sans recalcul (sur les palettes existantes
-d'abord) ou de leur **confectionner de nouvelles palettes optimisées sans toucher aux palettes déjà calculées**. Un clic
+d'abord) ou de leur **confectionner de nouvelles palettes optimisées sans toucher aux palettes déjà calculées**. Un colis
+**supprimé** de la liste après un calcul disparaît aussi du chargement ; un colis **modifié** quitte sa palette et rejoint
+les non placés. Dans les deux cas, seule sa palette est recalculée, sans lui ; les autres ne changent pas. Un clic
 sur un colis de la liste le met en **surbrillance dans la vue 3D**. Le bouton **Mémo** rappelle le tableau de séparation des IATA et les codes OACI des
 aéroports.
 
@@ -36,12 +40,13 @@ aéroports.
 4. [Règles et contraintes prises en compte](#règles-et-contraintes-prises-en-compte)
 5. [Gabarit de la palette 8](#gabarit-de-la-palette-8)
 6. [Plusieurs avions et ajout sans recalcul](#plusieurs-avions-et-ajout-sans-recalcul)
-7. [Mémo](#mémo)
-8. [Le pipeline du notebook CDP_9](#le-pipeline-du-notebook-cdp_9)
-9. [Correspondance avec le notebook CDP_9](#correspondance-avec-le-notebook-cdp_9)
-10. [Architecture du code](#architecture-du-code)
-11. [Tests](#tests)
-12. [Limites et pistes d'amélioration](#limites-et-pistes-damélioration)
+7. [Regroupements obligatoires](#regroupements-obligatoires)
+8. [Mémo](#mémo)
+9. [Le pipeline du notebook CDP_11](#le-pipeline-du-notebook-cdp_11)
+10. [Correspondance avec le notebook CDP_11](#correspondance-avec-le-notebook-cdp_11)
+11. [Architecture du code](#architecture-du-code)
+12. [Tests](#tests)
+13. [Limites et pistes d'amélioration](#limites-et-pistes-damélioration)
 
 ---
 
@@ -50,11 +55,11 @@ aéroports.
 | Demande | Réalisation |
 |---|---|
 | Saisie simple d'un colis | Formulaire : numéro, longueur / largeur / hauteur (cm), masse (kg), menu déroulant **Colis spécial** (classes IATA : explosifs, carburant, gaz, comburants, corrosifs, radioactifs… + armement ; « Neutre » par défaut), **emballage** (information seulement), quantité, **priorité** (AOG, Immédiat, Urgent, Routine ; Routine par défaut), **destination**, cases **Fragile**, **Non gerbable** et **Munition**, DAT, commentaire libre. Choisir une classe IATA coche « Non gerbable », choisir 1.4S coche « Munition » (modifiables). |
-| Colis non gerbable | Case **Non gerbable** (`r` du notebook CDP_9) : décochée (par défaut, `r = 0`), le colis peut être posé sur n'importe laquelle de ses six faces ; cochée (`r = 1`), il reste debout et ne tourne qu'à plat. Les colis IATA sont non gerbables par défaut à l'import. |
-| Priorité et destination | **Priorité** 1 à 4 (AOG, Immédiat, Urgent, Routine) et **destination** (colonne `Arrival`) de CDP_9 : une seule destination par palette (`regrouper_par_destination`, règle stricte), puis regroupement de préférence par priorité et par DAT. Les priorités décident aussi de la répartition entre avions. |
+| Colis non gerbable | Case **Non gerbable** (`r` du notebook CDP_11) : décochée (par défaut, `r = 0`), le colis peut être posé sur n'importe laquelle de ses six faces ; cochée (`r = 1`), il reste debout et ne tourne qu'à plat. Les colis IATA sont non gerbables par défaut à l'import. |
+| Priorité et destination | **Priorité** 1 à 4 (AOG, Immédiat, Urgent, Routine) et **destination** (colonne `Arrival`) de CDP_11 : une seule destination par palette (`regrouper_par_destination`, règle stricte), puis regroupement obligatoire par priorité et par DAT. Les priorités décident aussi de la répartition entre avions. |
 | Munitions | Case **Munition** (cochée d'office pour la classe 1.4S) : les munitions sont chargées en dernier, donc posées **au sol**, visibles depuis un côté de la palette comme une étiquette IATA, et **seules d'autres munitions** peuvent aller sur elles ; leur colonne reste libre. Une munition peut aller sur n'importe quelle palette. |
 | TRIPAL | Une TRIPAL ne porte que son objet : aucun autre colis dessus (la BIPAL est inchangée). |
-| Liste modifiable | Après un import (ou une saisie), chaque colis se **corrige directement dans la liste** : numéro, quantité, longueur, largeur, hauteur, masse, classe, fragile, non gerbable, munition, priorité, destination et DAT sont des cases éditables. Entrée valide et passe au colis suivant, Échap annule ; une valeur refusée (négative, numéro déjà pris…) est expliquée et l'ancienne est conservée. Le bouton ✎ ouvre le formulaire pour le commentaire et l'emballage. Un résultat déjà affiché est marqué « à recalculer » dès qu'un colis change. |
+| Liste modifiable | Après un import (ou une saisie), chaque colis se **corrige directement dans la liste** : numéro, quantité, longueur, largeur, hauteur, masse, classe, fragile, non gerbable, munition, priorité, destination et DAT sont des cases éditables. Entrée valide et passe au colis suivant, Échap annule ; une valeur refusée (négative, numéro déjà pris…) est expliquée et l'ancienne est conservée. Le bouton ✎ ouvre le formulaire pour le commentaire et l'emballage. Après un calcul, la liste et le chargement restent d'accord : un colis supprimé (🗑) ou dont une caractéristique de placement change quitte sa palette, recalculée seule (voir [Supprimer ou modifier un colis après un calcul](#supprimer-ou-modifier-un-colis-après-un-calcul)) ; un nouveau numéro, un commentaire ou un emballage sont reportés tels quels. |
 | Panneaux redimensionnables | Des **séparateurs** se glissent à la souris (ou aux flèches du clavier) entre la colonne des colis, la vue 3D et la colonne des résultats, entre le formulaire et la liste, et entre les cartes de la colonne de droite. Double-clic : taille d'origine. Les tailles sont mémorisées. |
 | Qualité de chaque palette | Les indicateurs de la visualisation du notebook (cellules 22 et 23) : **hauteur**, **compacité** (volume des colis / boîte englobante), **remplissage volumique** (volume des colis / volume de la palette), **centre de masse** x et y et **décalage horizontal** depuis le centre du plateau, auxquels s'ajoutent la charge et la surface couverte au sol. Une seule carte, **en bas de la colonne de droite** (une colonne par palette), pour chaque étape du calcul, avec la comparaison heuristique / après la VND / solution finale. La carte « Palette » ne répète pas ces valeurs. |
 | Colonne de droite | **En haut**, les informations sur les colis (colis sélectionné, palette) ; **en bas**, l'optimisation : bilan, vérification, journal de calcul et qualité des palettes. Quand une seule palette est affichée, la carte « Palette » donne **son contenu** (du bas vers le haut : numéro, dimensions posées, masse, priorité, destination, manutention, altitude) ; un clic sur une ligne sélectionne le colis. La colonne de gauche ne change pas. |
@@ -63,11 +68,11 @@ aéroports.
 | Palettes identiques ou non | Case **Palettes identiques** (cochée par défaut) : tous les emplacements d'une zone ont les mêmes caractéristiques. Décochée, on coche les emplacements à modifier (soute ou rampe) et on saisit leur charge et leurs dimensions L / W / H ; les emplacements non modifiés conservent les caractéristiques d'origine de leur zone. Le plan marque les emplacements modifiés (≠) et le notebook reçoit les caractéristiques propres de chacun. |
 | Import d'une cargo list | Menu **Importer…** : *Cargo list modifiée* (format `CARGO.xlsx`), *Cargo list brute* (convertie en cargo list modifiée puis traitée de la même façon) ou *Liste CSV ou projet JSON*. Classeurs `.xlsx` et `.ods`. Une **fenêtre liste tous les colis avec toutes leurs caractéristiques, modifiables** (classe, emballage, fragile, non gerbable, munition, priorité, destination, DAT, commentaire, dimensions, masse, quantité), avec une ligne « Pour tous les colis » (priorité, destination) ; on valide ensuite (*Remplacer la liste*, *Ajouter à la liste* ou *Placer sans recalcul*). Voir [Import d'une cargo list](#import-dune-cargo-list). |
 | Import des listes MEAT / SILRIA | Import CSV (séparateur `;` `,` ou tabulation, noms de colonnes reconnus automatiquement) et JSON ; export CSV de la liste. |
-| Répartition des colis | Pipeline de CDP_9 : six essais d'heuristique, VND, recentrage, tassement 3D, translation des empilements, vérification des appuis (voir [Le pipeline](#le-pipeline-du-notebook-cdp_9)). Le code du notebook est exécuté tel quel, sans choix de méthode dans les paramètres ; il est plus lent. Seuls les colis qu'il ne sait pas traiter (BIPAL / TRIPAL, plus de 150 colis) passent par un moteur de relais de l'application, ce que le journal indique. Aucun solveur : SCIP a été retiré, comme dans le notebook. |
+| Répartition des colis | Pipeline de CDP_11 : six essais d'heuristique, VND, recentrage, tassement 3D, translation des empilements, vérification des appuis (voir [Le pipeline](#le-pipeline-du-notebook-cdp_9)). Le code du notebook est exécuté tel quel, sans choix de méthode dans les paramètres ; il est plus lent. Seuls les colis qu'il ne sait pas traiter (BIPAL / TRIPAL, plus de 150 colis) passent par un moteur de relais de l'application, ce que le journal indique. Aucun solveur : SCIP a été retiré, comme dans le notebook. |
 | Colis lourd jamais sur colis léger | Règle du projet, **désactivée par défaut** (le notebook ne l'a pas) : avec « Facteur masse dessus / dessous » = 1, un colis ne repose que sur des colis au moins aussi lourds que lui. |
 | Colis incompatibles | Tableau IATA 9.3.A (éditable dans `data/iata_9_3_A.json`) + séparation arme / pièce de sécurité : jamais sur la même palette ; avertissement « à ne pas charger côte à côte » entre palettes pour le mécanicien navigant. |
-| Colis à étiquette | Règle de CDP_9 (`cotes_accessibles_iata`) : un colis IATA reste **visible depuis l'un des deux côtés** (les extrémités de l'axe x, les faces de 2,24 m) ; un autre colis ne le masque que si leurs projections se chevauchent sur l'autre axe et en z et qu'il le dépasse de ce côté. Pendant la construction de l'heuristique, un colis IATA **touche une de ces deux faces** (`verifier_iata_aux_extremites`) ; la VND et les tassements peuvent ensuite le déplacer tant qu'il reste visible. Les armes (catégorie **A**) et les pièces de sécurité (catégorie **B**) n'ont **plus d'accès imposé** depuis CDP_7 : seule demeure leur incompatibilité mutuelle. Il n'y a pas d'option « IATA sur le bord ». Contour rouge en 3D, côté d'accès dans le détail du colis. |
-| Regroupements | Ordre de CDP_9 : **destination** d'abord (une seule par palette, règle stricte, option « Une seule destination par palette »), puis **priorité** et **DAT** (colonne « Cargo Nat Ref 1 ») comme préférences : le notebook les favorise sur une palette, après le nombre de palettes. Un DAT peut donc être partagé entre deux palettes, ou deux avions si les priorités l'exigent ; la vérification le signale en avertissement. Options `regrouper_par_destination`, `regrouper_par_priorite` et `regrouper_par_DAT` du notebook, cochées par défaut. |
+| Colis à étiquette | Règle de CDP_11 (`cotes_accessibles_iata`) : un colis IATA reste **visible depuis l'un des deux côtés** (les extrémités de l'axe x, les faces de 2,24 m) ; un autre colis ne le masque que si leurs projections se chevauchent sur l'autre axe et en z et qu'il le dépasse de ce côté. Pendant la construction de l'heuristique, un colis IATA **touche une de ces deux faces** (`verifier_iata_aux_extremites`) ; la VND et les tassements peuvent ensuite le déplacer tant qu'il reste visible. Les armes (catégorie **A**) et les pièces de sécurité (catégorie **B**) n'ont **plus d'accès imposé** depuis CDP_7 : seule demeure leur incompatibilité mutuelle. Il n'y a pas d'option « IATA sur le bord ». Contour rouge en 3D, côté d'accès dans le détail du colis. |
+| Regroupements | Ordre de CDP_11 : physique et IATA, puis **destination** (une seule par palette, règle stricte), puis **priorité**, puis **DAT** (colonne « Cargo Nat Ref 1 »). Priorité et DAT sont des **obligations, jamais relâchées** : chaque groupe tient sur une palette, ou sur le nombre minimal de palettes qu'une règle supérieure impose de façon démontrable (voir [Regroupements obligatoires](#regroupements-obligatoires)). La vérification signale en **erreur** un groupe réparti sur trop de palettes. Options `regrouper_par_destination`, `regrouper_par_priorite` et `regrouper_par_DAT` du notebook, cochées par défaut. |
 | Matière d'emballage | Lue dans le manifeste et affichée (liste, détail du colis, fiche palette, exports), mais **sans effet sur le placement** : le notebook ne la connaît pas (voir [Emballages](#emballages)). |
 | Colis fragile | Seule option conservée : rien ne repose sur un colis fragile (case décochée par défaut : sans colis fragile, le résultat reste celui du notebook). |
 | Colis plus grands qu'une palette | Création automatique d'une **BIPAL** (2 palettes accouplées, 2,74 × 4,48 m) ou d'une **TRIPAL** (réservée à cet objet seul) ; au-delà, le colis est signalé « à charger en vrac ». |
@@ -80,7 +85,7 @@ aéroports.
 | Heat map | Mode **Heat map poids** : couleur du colis proportionnelle à sa masse (échelle commune à toutes les palettes). |
 | Comparer les étapes du calcul | Comme les visualisations du notebook : un sélecteur d'**étape** affiche en 3D les colis IATA placés (vue partielle), le placement heuristique complet, l'état après la VND, après le recentrage et la solution finale. |
 | Journal de calcul | Durée, palettes et somme des hauteurs de chaque phase (heuristique, VND, recentrage, tassement 3D et empilements), avec le détail : les six essais, les voisinages de la VND (appels, améliorations, rejets), les translations d'empilements, le contact latéral, les contrôles indépendants. Un clic sur une phase affiche l'état correspondant. |
-| Exemple du notebook | Menu **Exemples…** → « CDP – 54 colis du notebook » : les colis et les paramètres de CDP_9 (numéros à 4 chiffres, DAT, priorité 1, `r = 1`, catégories A et B, palettes 7 + 2 de 2,54 m de haut ; sans le gabarit de la palette 8, qui n'est pas dans le notebook) ; « CARGO » (le manifeste Excel avec les règles de l'application) ou un jeu mixte avec matières dangereuses, armement et BIPAL. |
+| Exemple du notebook | Menu **Exemples…** → « CDP – 54 colis du notebook » : les colis et les paramètres de CDP_11 (numéros à 4 chiffres, DAT, priorité 1, `r = 1`, catégories A et B, palettes 7 + 2 de 2,54 m de haut ; sans le gabarit de la palette 8, qui n'est pas dans le notebook) ; « CARGO » (le manifeste Excel avec les règles de l'application) ou un jeu mixte avec matières dangereuses, armement et BIPAL. |
 | Budget de calcul | **Un seul paramètre de temps**, `temps_limite` (240 s par défaut, comme le notebook) : chaque phase de recherche peut utiliser tout le budget. Le calcul tourne en arrière-plan ; l'interface montre la phase en cours et la part du budget consommée. |
 | Autres éléments issus des documents | Palette de 274 × 224 cm (couloir de 14 cm de chaque côté de l'axe des côtés en option, soit 246 × 224 cm utiles), emplacements selon le nombre de passagers (table « Version A400M »), masse du fret et des passagers (90 kg + bagages 40 kg), fiche palette imprimable avec plan de dessus, vérification indépendante du plan (erreurs / avertissements cliquables), enregistrement du projet. |
 
@@ -159,7 +164,7 @@ Le fichier est au même format que `CARGO.xlsx` (exemple fourni : `data/exemple_
 |---|---|---|
 | Numéro du colis | dernière colonne (`Cargo Nat Ref 2`) | **4 derniers chiffres** du numéro de série ; le numéro complet est conservé dans « N° de série ». Deux séries qui finissent pareil donnent `0836` puis `0836-2` (avertissement). |
 | Dimensions, masse | `Length (cm)`, `Width (cm)`, `Height (cm)`, `Weight (Kg)` | Une ligne sans dimensions est ignorée et signalée. Une masse nulle devient 0,1 kg avec un avertissement (sur l'exemple : colis 5725). |
-| DAT | `Cargo Nat Ref 1` | **Chaîne complète**, sans troncature : regroupement de préférence par DAT (CDP_9). |
+| DAT | `Cargo Nat Ref 1` | **Chaîne complète**, sans troncature : regroupement obligatoire par DAT (CDP_11). |
 | Destination | `Arrival` | Une seule destination par palette. |
 | Priorité | `Priority` (si la colonne existe) | AOG, Immédiat, Urgent, Routine ou 1 à 4 ; **Routine** sinon, à corriger dans la fenêtre d'import. |
 | Quantité | `Quantity` | N colis identiques (numéros `0836-1`, `0836-2`…). |
@@ -206,7 +211,7 @@ La case **Fragile** reste disponible (rien ne repose sur un colis fragile) ; ell
 
 Repère d'une palette, celui du notebook : X = 274 cm (`L`), Y = 224 cm (`W` ; 448 cm pour une BIPAL, 672 cm pour une TRIPAL), Z vertical. **L'axe Y est l'axe avant-arrière de l'avion** (le côté y = 0 est l'avant, celui du gabarit de la palette 8). **Les côtés sont les deux extrémités de l'axe des côtés**, l'axe X par défaut depuis CDP_7 : le notebook y vérifie que les colis dangereux restent visibles (faces de largeur, `x−` et `x+`) et les colle à ces faces pendant la construction, et c'est là que l'application peut laisser **un couloir** (option « Couloir à laisser, par côté » : 14 cm dans le projet, soit une zone utile de 246 × 224 cm ; **0 par défaut**, soit 274 × 224 cm comme le notebook). Le paramètre « Côtés du couloir et des colis IATA » permet de prendre l'axe Y à la place (zone utile 274 × 196 cm avec 14 cm) : le problème est alors transposé avant d'être donné au notebook. Pour une BIPAL ou une TRIPAL, le couloir n'est laissé qu'aux deux extrémités de l'ensemble. Unités : cm et kg, coin minimal de chaque colis.
 
-**Règles du notebook** (toujours actives) : dimensions et charge de la palette, aucun chevauchement, appui d'au moins 80 % de la base, séparation IATA, visibilité depuis un côté, une destination par palette, regroupement de préférence par priorité et par DAT. **Règles du projet** (options, désactivées par défaut, donc sans effet sur la parité) : couloir, colis lourd jamais sur un colis plus léger, rien sur un colis fragile. Le bouton « Appliquer les règles du projet » des paramètres active le couloir de 14 cm et le facteur masse 1. Ne sont plus des paramètres : la méthode d'optimisation, le bord des colis IATA, la masse à vide d'une palette et la capacité indicative de l'avion.
+**Règles du notebook** (toujours actives) : dimensions et charge de la palette, aucun chevauchement, appui d'au moins 80 % de la base, séparation IATA, visibilité depuis un côté, une destination par palette, regroupement obligatoire par priorité et par DAT. **Règles du projet** (options, désactivées par défaut, donc sans effet sur la parité) : couloir, colis lourd jamais sur un colis plus léger, rien sur un colis fragile. Le bouton « Appliquer les règles du projet » des paramètres active le couloir de 14 cm et le facteur masse 1. Ne sont plus des paramètres : la méthode d'optimisation, le bord des colis IATA, la masse à vide d'une palette et la capacité indicative de l'avion.
 
 **Contraintes absolues** (erreur si violée ; contrôlées après chaque phase qui déplace des colis, puis par la vérification indépendante)
 
@@ -228,9 +233,9 @@ Repère d'une palette, celui du notebook : X = 274 cm (`L`), Y = 224 cm (`W` ; 4
 **Préférences** (objectifs et avertissements)
 
 - Minimiser le nombre d'emplacements puis de palettes (objectif principal), puis le nombre de palettes d'armes, la somme des hauteurs, puis recentrer le chargement.
-- Regrouper les mêmes priorités puis les mêmes DAT sur une palette (CDP_9) ; munitions placées en dernier, sur un bord.
-- Base la plus basse, surface couverte au sol, bandes libres préservées, tas compact (score de CDP_9), poids réparti sur la surface.
-- Colis dangereux placés en premier (les plus incompatibles d'abord), collés à l'une des deux faces des côtés pendant la construction (CDP_9) ; armes regroupées de préférence sur le moins de palettes possible (critère de classement de CDP_9).
+- Munitions placées en dernier, sur un bord.
+- Base la plus basse, surface couverte au sol, bandes libres préservées, tas compact (score de CDP_11), poids réparti sur la surface.
+- Colis dangereux placés en premier (les plus incompatibles d'abord), collés à l'une des deux faces des côtés pendant la construction (CDP_11) ; armes regroupées de préférence sur le moins de palettes possible (critère de classement de CDP_11).
 - Aucun colis isolé : un colis touche toujours un autre colis de sa palette (les tassements refusent un déplacement qui en isolerait un, la vérification émet un avertissement sinon).
 - Palettes de rampe (3 t) : elles ne sont ouvertes qu'après celles de la soute.
 - Palettes contenant des classes incompatibles entre elles : avertissement « ne pas charger côte à côte » (le positionnement dans l'avion reste hors périmètre, comme le précise le projet).
@@ -277,11 +282,13 @@ cliquable (emplacements indisponibles), passagers, charges et hauteurs de la sou
 Le nombre d'avions se change en haut de la fenêtre.
 
 **Répartition.** Les colis sont pris dans l'ordre des priorités (AOG, Immédiat, Urgent, Routine), puis par destination et
-par DAT. Pour chaque avion sauf le dernier, une construction rapide retient les palettes qui remplissent ses emplacements
-libres ; si un colis d'une priorité reste à terre, aucun colis moins prioritaire ne part dans cet avion. Le notebook calcule
-ensuite les palettes de l'avion. Si des palettes restent sans emplacement, les emplacements vont aux palettes les plus
-prioritaires et les autres colis passent à l'avion suivant. Un DAT ou une destination peuvent être partagés entre deux
-avions. Les avions prévus en trop ne sont pas calculés (le journal le dit).
+par DAT. Pour chaque avion sauf le dernier, une construction rapide, qui applique les regroupements obligatoires, retient
+les palettes qui remplissent ses emplacements libres ; si un colis d'une priorité reste à terre, aucun colis moins
+prioritaire ne part dans cet avion, et un groupe indivisible (un DAT qui tient sur une palette, par exemple) n'est jamais
+coupé entre deux avions. Le notebook calcule ensuite les palettes de l'avion. Si des palettes restent sans emplacement, les
+emplacements vont aux palettes les plus prioritaires et les autres colis passent à l'avion suivant, comme les colis que le
+moteur de relais n'a pas pu placer sans enfreindre un regroupement. Une priorité trop grosse pour un avion, ou une
+destination, peuvent être partagées entre deux avions. Les avions prévus en trop ne sont pas calculés (le journal le dit).
 
 **Avion supplémentaire.** S'il reste du fret après le dernier avion, ces colis sont affichés comme non placés et une fenêtre
 propose un avion de plus, avec les caractéristiques de base, modifiables. *Laisser ces colis à terre* garde le résultat
@@ -290,7 +297,9 @@ tel quel.
 **Ajout sans recalcul.** *Placer sans recalcul* (formulaire, fenêtre d'import ou groupe des non placés) place les colis
 sans toucher au reste du chargement, **d'abord sur une palette existante** (avion 1 en premier). Parmi les palettes d'un
 avion où le colis tient, l'ordre est celui du notebook : celles qui portent déjà sa priorité, puis son DAT, puis celle qui
-reste la moins haute, à la position la plus basse et la plus centrée. Un colis **sans destination** peut rejoindre une
+reste la moins haute, à la position la plus basse et la plus centrée. Les **regroupements obligatoires** s'appliquent, calculés
+sur tous les colis des avions et les nouveaux : si la priorité ou le DAT du colis occupe déjà son nombre maximal de
+palettes, il ne peut aller que sur l'une d'elles, et s'il n'y tient pas, il reste non placé, avec la raison. Un colis **sans destination** peut rejoindre une
 palette de n'importe quelle destination ; un colis d'une autre destination ne la rejoint pas tant que « Une seule
 destination par palette » est cochée. Ce n'est que si aucune palette existante ne convient que le colis part sur une
 nouvelle palette d'un emplacement libre, et la notification en donne la raison (destination absente des palettes, ou pas
@@ -312,9 +321,51 @@ de « non placé » et dans le détail du colis. En tête du groupe, trois choix
 |---|---|
 | **↻ Refaire le calcul** | Calcul complet avec tous les colis de la liste, comme « Confectionner les palettes » : toutes les palettes peuvent changer. |
 | **⤓ Placer sans recalcul** | Les colis se placent là où ils tiennent, d'abord sur les palettes existantes (voir *Ajout sans recalcul* ci-dessus), sans calcul. |
-| **⚙ Optimiser sans toucher aux palettes calculées** | La méthode du notebook (CDP_9, même pipeline et même budget) confectionne de **nouvelles palettes** pour ces colis seulement, sur les emplacements restés libres : ceux des palettes existantes et les sièges des passagers sont réservés. Les palettes déjà calculées ne changent pas, ni colis ajouté, ni colis déplacé. Avion 1 d'abord ; s'il n'a plus d'emplacement, l'avion suivant ; sans emplacement libre nulle part, les colis restent non placés et il faut refaire le calcul ou ajouter un avion. |
+| **⚙ Optimiser sans toucher aux palettes calculées** | La méthode du notebook (CDP_11, même pipeline et même budget) confectionne de **nouvelles palettes** pour ces colis seulement, sur les emplacements restés libres : ceux des palettes existantes et les sièges des passagers sont réservés. Les palettes déjà calculées ne changent pas, ni colis ajouté, ni colis déplacé. Avion 1 d'abord ; s'il n'a plus d'emplacement, l'avion suivant ; sans emplacement libre nulle part, les colis restent non placés et il faut refaire le calcul ou ajouter un avion. Un colis dont la priorité ou le DAT occupe déjà son nombre maximal de palettes ne peut pas ouvrir de nouvelle palette : il reste non placé (*Placer sans recalcul* peut le mettre sur une palette de son groupe). |
 
 ![Colis non placés en bas de la liste](docs/captures/liste_non_places.png)
+
+### Supprimer ou modifier un colis après un calcul
+
+La liste et le chargement calculé restent d'accord :
+
+| Action dans la liste | Ce qui se passe |
+|---|---|
+| **🗑 Supprimer** un colis placé | Il disparaît de la liste **et du chargement** : la palette qui le portait est **confectionnée de nouveau, seule, sans lui**, par la méthode du notebook, sur le même emplacement (mêmes charge, dimensions et gabarit). Les autres palettes ne changent pas. Une palette vidée disparaît (les autres gardent leur numéro). |
+| **Modifier** une caractéristique de placement (dimensions, masse, classe, fragile, non gerbable, munition, priorité, destination, DAT, quantité), dans la liste ou par ✎ | Le colis **quitte sa palette**, recalculée seule sans lui comme ci-dessus, et rejoint les **non placés** en bas de la liste, avec ses nouvelles valeurs et les trois mêmes choix que les colis ajoutés après le calcul. |
+| Modifier le numéro, le commentaire, l'emballage ou la référence | Reporté tel quel dans le chargement, sans recalcul. |
+
+Le recalcul de la palette se fait en arrière-plan, avec l'avancement affiché sur la vue 3D ; plusieurs modifications à la
+suite sont traitées l'une après l'autre. Si le notebook ne rend pas une palette unique valide (cas rare, ou BIPAL / TRIPAL
+qu'il ne connaît pas), la palette garde sa disposition, sans le colis, et le journal le dit ; la vérification signale alors
+tout appui devenu insuffisant. Le journal de l'avion indique les colis retirés et le sort de chaque palette.
+
+## Regroupements obligatoires
+
+Depuis CDP_11, les options « Regrouper obligatoirement par priorité » et « Regrouper obligatoirement par DAT » (cellule 2 :
+`regrouper_par_priorite`, `regrouper_par_DAT`) sont des **obligations** et ne sont **jamais relâchées** après un échec
+(`contraintes_regroupement`, cellule 5). Les groupes sont : chaque priorité d'une destination, chaque DAT renseigné d'une
+destination (étendu aux colis de priorités indivisibles qu'il traverse) et chaque DAT d'une priorité. Chaque groupe a une
+**limite** de palettes, égale à une borne inférieure démontrable : 1 par défaut (« groupe indivisible »), davantage
+seulement si la **masse**, le **volume**, l'**encombrement au sol** (colis plus hauts que la moitié de la hauteur utile)
+ou une **clique de colis incompatibles deux à deux** (IATA, masse, dimensions) l'imposent. Un groupe ne peut jamais
+occuper plus de palettes que sa limite.
+
+| Où | Ce qui est appliqué |
+|---|---|
+| Calcul (notebook) | Heuristique par blocs indivisibles puis colis par colis contrôlés, transferts et échanges de la VND filtrés, contrôle indépendant après chaque phase. Le journal liste les groupes répartis parce qu'une règle supérieure l'impose. |
+| Aucun placement conforme | Le notebook rend « aucun placement conforme trouvé » ; **rien n'est relâché** : le moteur de relais de l'application calcule avec les mêmes obligations et laisse non placés les colis qu'il ne peut pas placer sans les enfreindre, avec la raison (groupe, nombre de palettes, limite). |
+| Moteur de relais (BIPAL, TRIPAL, plus de 150 colis) | Un colis ne va que sur une palette où aucun de ses groupes ne dépasse sa limite ; transferts filtrés de même. |
+| Plusieurs avions | Un groupe indivisible n'est jamais coupé entre deux avions ; chaque avion a ses propres obligations (celles du notebook, calculées sur ses colis). |
+| Ajouts après un calcul | *Placer sans recalcul* et *Optimiser sans toucher aux palettes calculées* calculent les obligations sur tous les colis des avions et les nouveaux (voir plus haut). |
+| Vérification | Un groupe sur plus de palettes que sa limite est une **erreur** (« DAT … : réparti sur 2 palettes (1, 2), maximum autorisé 1 (groupe indivisible) »). |
+
+La borne ne prouve pas que le chargement est faisable : le notebook le dit lui-même (« la recherche ne prouve pas
+l'impossibilité du chargement »). Quand tous les colis ont la même priorité et la même destination, la priorité forme un
+seul groupe dont la limite vient souvent de la masse ou du volume ; si la géométrie demande davantage de palettes, aucun
+placement n'est conforme et des colis restent non placés. Décocher « Regrouper obligatoirement par priorité » (ou par DAT)
+supprime l'obligation correspondante ; les bornes sont calculées par le code même du notebook (`dat.py` les reprend pour
+le moteur de relais, les ajouts et la vérification).
 
 ## Mémo
 
@@ -332,34 +383,34 @@ Le bouton **📋 Mémo**, dans la barre du haut, ouvre deux pages :
 |---|---|
 | ![Mémo, séparation des IATA](docs/captures/memo.png) | ![Mémo, codes OACI](docs/captures/memo_oaci.png) |
 
-## Le pipeline du notebook CDP_9
+## Le pipeline du notebook CDP_11
 
-Même enchaînement que `optimiser_palettes` du notebook `CDP_9` (cellule 45). Le journal de calcul de l'interface rend compte de chaque phase.
+Même enchaînement que `optimiser_palettes` du notebook `CDP_11` (cellule 45). Le journal de calcul de l'interface rend compte de chaque phase.
 
 | Phase | Ce qui se passe | Code du notebook |
 |---|---|---|
-| **1. Placement heuristique** | **Six essais** de construction par points extrêmes : grande base, difficulté, volume, masse, un essai de **plateformes** (couches partielles de hauteurs proches, regard en avance sur trois colis, marge de hauteur de 5 cm) puis, quand la palette le permet, un essai sur le **module 120 × 80** (trois bases 80 × 120 et deux 120 × 80). Les colis à étiquette passent d'abord et touchent une face de largeur. Les colis sont regroupés par destination, priorité et DAT (`cle_regroupements`) ; avec le regroupement par DAT, les deux stratégies (groupes DAT et colis individuels) sont comparées. À hauteur égale, chaque colis prend la position qui a le plus de **contact latéral** avec ses voisins (faces verticales jointives), avant la surface au sol, l'appui et le centrage. Le meilleur essai est conservé selon : nombre de palettes, palettes d'armes, hauteur globale, surface au sol, somme des hauteurs, contact latéral, centrage. | `construire_placement_heuristique`, `choisir_heuristique`, `surface_contact_lateral` |
-| **2. VND** | *Variable Neighborhood Descent* pendant le budget indiqué : **reconstruction** de deux palettes en une (essais gloutons sur copie), **transferts** entre palettes (groupes de DAT complets), **replacements** plus bas (autre position, autre orientation) puis **échanges** de deux colis. Une amélioration acceptée relance les voisinages. Le score est lexicographique : nombre de palettes, palettes d'armes, concentration du chargement, hauteur maximale, somme des hauteurs, contact latéral, surface au sol. Chaque proposition passe par le contrôle indépendant avant d'être acceptée. | `ameliorer_vnd`, `reconstruire_paire_palettes`, `fusionner_palettes`, `tasser_colis_verticalement` |
+| **1. Placement heuristique** | **Six essais** de construction par points extrêmes : grande base, difficulté, volume, masse, un essai de **plateformes** (couches partielles de hauteurs proches, regard en avance sur trois colis, marge de hauteur de 5 cm) puis, quand la palette le permet, un essai sur le **module 120 × 80** (trois bases 80 × 120 et deux 120 × 80). Les colis à étiquette passent d'abord et touchent une face de largeur. Les obligations de regroupement (`contraintes_regroupement`) filtrent les palettes candidates : deux stratégies sont essayées, **blocs obligatoires** (les groupes indivisibles placés ensemble) puis **ordre individuel contrôlé** (colis par colis, chaque répartition vérifiée), et la meilleure est gardée ; si aucune ne réussit, le notebook rend « aucun placement conforme trouvé », sans rien relâcher. À hauteur égale, chaque colis prend la position qui a le plus de **contact latéral** avec ses voisins (faces verticales jointives), avant la surface au sol, l'appui et le centrage. Le meilleur essai est conservé selon : nombre de palettes, palettes d'armes, hauteur globale, surface au sol, somme des hauteurs, contact latéral, centrage. | `construire_placement_heuristique`, `choisir_heuristique`, `surface_contact_lateral` |
+| **2. VND** | *Variable Neighborhood Descent* pendant le budget indiqué : **reconstruction** de deux palettes en une (essais gloutons sur copie), **transferts** entre palettes (contrôlés par les obligations de regroupement), **replacements** plus bas (autre position, autre orientation) puis **échanges** de deux colis. Une amélioration acceptée relance les voisinages. Le score est lexicographique : nombre de palettes, palettes d'armes, concentration du chargement, hauteur maximale, somme des hauteurs, contact latéral, surface au sol. Chaque proposition passe par le contrôle indépendant avant d'être acceptée. | `ameliorer_vnd`, `reconstruire_paire_palettes`, `fusionner_palettes`, `tasser_colis_verticalement` |
 | **3. Recentrage** | Translation rigide de chaque tas vers le centre de la palette, sans changer ses contacts. | `recentrer_tas_rigidement` |
 | **4. Tassement 3D et empilements** | Chaque colis glisse vers le centre selon x, y et z, au millimètre, tant que le chargement reste valide ; la hauteur d'une palette n'augmente jamais ; le tas est recentré à la fin. Puis les **empilements** (colis liés par leurs appuis) sont translatés d'un bloc vers le centre, sans rotation ni changement de hauteur, à condition qu'aucun appui ne diminue et que le contrôle indépendant l'accepte ; s'il y a eu une translation, un passage individuel supplémentaire suit. Enfin le notebook **vérifie les appuis** colis par colis (surface portée maximale, déplacements horizontaux individuels). | `tasser_colis_vers_centre`, `tasser_empilements_vers_centre`, `reprendre_tassement_individuel`, `verifier_maximisation_appuis` |
 
-Après l'heuristique et après chaque phase, le **contrôle indépendant** (`controler_chargement_independant`) recalcule les contraintes depuis les entrées : masses, limites, collisions, orientations, appui minimal, accès des colis à étiquette, incompatibilités, regroupement par DAT. Si une phase échoue au contrôle, la dernière solution valide est restaurée. La VND compare les solutions par concentration avant la hauteur : une amélioration acceptée peut donc augmenter la hauteur. Les recherches sont bornées et ne garantissent pas un optimum global.
+Après l'heuristique et après chaque phase, le **contrôle indépendant** (`controler_chargement_independant`) recalcule les contraintes depuis les entrées : masses, limites, collisions, orientations, appui minimal, accès des colis à étiquette, incompatibilités, obligations de regroupement (un groupe sur plus de palettes que sa limite est une erreur ; les séparations imposées sont listées). Si une phase échoue au contrôle, la dernière solution valide est restaurée. La VND compare les solutions par concentration avant la hauteur : une amélioration acceptée peut donc augmenter la hauteur. Les recherches sont bornées et ne garantissent pas un optimum global.
 
 Étapes affichables dans la vue 3D : `apres_iata` (colis IATA seuls, vue partielle), `heuristique` (fin de la phase 1), `apres_vnd`, `apres_recentrage` et `finale`. Le tableau de qualité donne les mêmes indicateurs pour chacune ; la compacité y est la « Compacité pavé » du notebook.
 
-**Exemple du notebook (54 colis, 2 290 kg, 27 DAT)** : *Exemples… → CDP* charge les colis et les paramètres de la cellule 2 de CDP_9 (274 × 224 cm sans couloir, appui minimal de 80 %, sans gabarit ni règle propre à l'application) ; le budget de temps réglé n'est pas modifié. Valeurs relevées en exécutant le notebook : les six essais donnent 2, 2, 2, 2, 4 et 3 palettes (2,84 / 3,34 / 3,37 / 4,03 / 6,97 / 3,74 m de hauteurs cumulées), l'essai 1 (grande base) est retenu, soit **2 palettes dès l'heuristique**, de 30 et 24 colis. Le moteur de l'application retrouve exactement les six essais et les mêmes positions ; la VND dépend du budget de temps, donc du matériel. Avec le budget par défaut (240 s), compter une trentaine de secondes d'heuristique, jusqu'à 4 minutes de VND (elle s'arrête avant si plus rien ne s'améliore), puis les tassements et la vérification des appuis (de l'ordre de 10 s).
+**Exemple du notebook (54 colis, 2 290 kg, 27 DAT)** : *Exemples… → CDP* charge les colis et les paramètres de la cellule 2 de CDP_11 (274 × 224 cm sans couloir, appui minimal de 80 %, sans gabarit ni règle propre à l'application) ; le budget de temps réglé n'est pas modifié. Valeurs relevées en exécutant le notebook : la priorité 1 (les 54 colis) a une limite de 2 palettes (colis incompatibles), les DAT de 1 ou 2 ; avec la stratégie retenue (ordre individuel contrôlé), les quatre premiers essais donnent 2 palettes (2,84 / 3,34 / 3,37 / 4,03 m de hauteurs cumulées), les essais 5 (plateformes) et 6 (module 120 × 80) échouent faute de respecter les obligations, l'essai 1 (grande base) est retenu, soit **2 palettes dès l'heuristique**, de 30 et 24 colis. Le moteur de l'application retrouve exactement les six essais et les mêmes positions ; la VND dépend du budget de temps, donc du matériel. Avec le budget par défaut (240 s), compter une trentaine de secondes d'heuristique, jusqu'à 4 minutes de VND (elle s'arrête avant si plus rien ne s'améliore), puis les tassements et la vérification des appuis (de l'ordre de 10 s).
 
-## Correspondance avec le notebook CDP_9
+## Correspondance avec le notebook CDP_11
 
-| Notebook `CDP_9` | Application |
+| Notebook `CDP_11` | Application |
 |---|---|
-| Cellule 2 : `regrouper_par_destination`, `regrouper_par_priorite`, `regrouper_par_DAT`, `temps_limite`, `support_minimal`, `marge_hauteur` | Paramètres *Calcul · cellule 2* : « Une seule destination par palette », « Regrouper par priorité », « Regrouper par DAT », « Budget de calcul » (240 s), « Support minimal » (80 %), « Marge de hauteur du 5e essai » (5 cm). Ce sont les valeurs par défaut. |
+| Cellule 2 : `regrouper_par_destination`, `regrouper_par_priorite`, `regrouper_par_DAT`, `temps_limite`, `support_minimal`, `marge_hauteur` | Paramètres *Calcul · cellule 2* : « Une seule destination par palette », « Regrouper obligatoirement par priorité », « Regrouper obligatoirement par DAT », « Budget de calcul » (240 s), « Support minimal » (80 %), « Marge de hauteur du 5e essai » (5 cm). Ce sont les valeurs par défaut. |
 | Cellule 2 : `palettes` (`M`, `L`, `W`, `H`, 7 de 4 536 kg et 2 de 3 000 kg) | Paramètres *Emplacements de palettes* : 7 emplacements de soute et 2 de rampe, chacun libre ou indisponible (plan de la soute), avec la charge `M` et les dimensions `L`, `W`, `H` de chaque zone, ou de chaque emplacement si « Palettes identiques » est décochée (le notebook accepte des palettes différentes) |
 | Cellule 2 : `colis` | `data/exemple_cdp.json` (*Exemples… → CDP*) |
 | Cellule 2, données `(id, masse, longueur, largeur, hauteur, r, IATA, DAT, priorité, destination)` | `Colis` : `numero` (4 derniers chiffres de « Cargo Nat Ref 2 »), `dat` (« Cargo Nat Ref 1 » complet), `classe`, `priorite` (1 à 4), `destination` ; `r = 1` si « Non gerbable » est cochée, `r = 0` sinon |
 | Cellule 4 : catégories `A` (WEAPONS) et `B` (WEAPONRY SECURITY PARTS), accès IATA sur les faces x | classes `ARME` et `SECU` (`iata.classe_notebook`) : incompatibles entre elles, sans accès imposé ; colis IATA collés aux faces x pendant la construction |
-| Cellules 4 et 5 : règles IATA, `partition_DAT`, `groupes_DAT` | `palettiseur/notebook_cdp.py` (code repris tel quel) ; `geometrie.cotes_visibles`, `dat.partition` pour la vérification de l'application |
-| Cellules 6 à 16 : classement, heuristique à six essais, choix de la stratégie DAT | `notebook_cdp.construire_placement_heuristique`, `choisir_heuristique` |
+| Cellules 4 et 5 : règles IATA, `partition_DAT`, `contraintes_regroupement`, `repartition_autorisee`, `blocs_indivisibles` | `palettiseur/notebook_cdp.py` (code repris tel quel) ; `geometrie.cotes_visibles` ; `dat.obligations` (mêmes bornes, calculées par le code du notebook) pour le moteur de relais, les ajouts et la vérification |
+| Cellules 6 à 16 : classement, heuristique à six essais, stratégies « blocs obligatoires » et « ordre individuel contrôlé » | `notebook_cdp.construire_placement_heuristique`, `choisir_heuristique` |
 | Cellule 14 : contact latéral (`surface_contact_lateral`, `contact_lateral_total`) | `notebook_cdp` (inchangé) ; total affiché dans le journal de calcul |
 | Cellules 17 à 19, 27 : replacement plus bas | `notebook_cdp.tasser_colis_verticalement` |
 | Cellules 20 et 28 : recentrage, tassement 3D | `notebook_cdp.recentrer_tas_rigidement`, `tasser_colis_vers_centre` (inchangés) |
@@ -379,8 +430,8 @@ Après l'heuristique et après chaque phase, le **contrôle indépendant** (`con
 - **Gabarit de la palette 8** : ajout de l'application (croquis du projet), absent du notebook ; il remplace aussi le recentrage rigide du notebook par une version bornée sur cette seule palette.
 - **Catégories A et B** : depuis CDP_7, plus d'accessibilité latérale imposée ; seules leur incompatibilité mutuelle et la préférence de regroupement des armes demeurent.
 - **Munitions, TRIPAL exclusive, plusieurs avions, ajout sans recalcul** : ajouts de l'application, absents du notebook. Les munitions passent par les accroches (au sol, rien d'autre au-dessus, visibles d'un côté) ; la répartition entre avions appelle le notebook une fois par avion.
-- **Regroupement impossible** : dans CDP_9, le regroupement par DAT est une préférence ; un DAT trop gros est réparti par le notebook et la vérification le signale en avertissement. Si le notebook échoue malgré tout avec l'option, l'application la relâche (`regrouper_par_DAT = False`) avant de changer de moteur, et le journal le dit.
-- **Relais pour ce que le notebook ne traite pas** : le notebook ne connaît ni la BIPAL ni la TRIPAL, et son code n'est pas optimisé (au-delà de 150 colis, trop lent). Dans ces cas seulement, ou si le notebook échoue, un moteur de relais de l'application calcule (placement multi-départ, fusion, tassement vertical, recentrage, tassement horizontal ; sans regroupement par DAT, sans gabarit de la palette 8 ni caractéristiques propres à chaque emplacement) et le journal le dit. Il n'y a plus de choix de méthode dans les paramètres.
+- **Regroupement impossible** : dans CDP_11, priorité et DAT sont des obligations, jamais relâchées. Si le notebook ne trouve aucun placement conforme, le moteur de relais calcule avec les mêmes obligations et laisse non placés les colis qu'il ne peut pas placer sans les enfreindre ; le journal et le motif de chaque colis le disent. Une cargo list dont tous les colis ont la même priorité et la même destination peut ainsi laisser des colis à terre (voir [Regroupements obligatoires](#regroupements-obligatoires)) : décocher le regroupement obligatoire par priorité lève cette obligation.
+- **Relais pour ce que le notebook ne traite pas** : le notebook ne connaît ni la BIPAL ni la TRIPAL, et son code n'est pas optimisé (au-delà de 150 colis, trop lent). Dans ces cas seulement, ou si le notebook échoue, un moteur de relais de l'application calcule (placement multi-départ, fusion, tassement vertical, recentrage, tassement horizontal ; avec les regroupements obligatoires, sans gabarit de la palette 8 ni caractéristiques propres à chaque emplacement) et le journal le dit. Il n'y a plus de choix de méthode dans les paramètres.
 - **Un seul budget de temps**, comme le notebook : `temps_limite` (240 s) = « Budget de calcul ». C'est le budget de la VND ; l'heuristique, les contrôles, le recentrage, le tassement 3D et la vérification des appuis n'en ont pas besoin et s'y ajoutent. Le moteur de relais utilise le même paramètre : chacune de ses phases de recherche peut en utiliser la totalité (et s'arrête avant si plus rien ne s'améliore).
 - SCIP est retiré, comme dans le notebook : plus de moteur exact, plus de dépendance `pyscipopt`.
 - Le support minimal passe de 90 % à 80 % (`support_minimal` du notebook).
@@ -391,7 +442,7 @@ Après l'heuristique et après chaque phase, le **contrôle indépendant** (`con
 
 ## Parité avec le notebook
 
-Le fichier `tests/reference/CDP_9.ipynb` est le notebook ; `tests/test_parite_notebook.py` en **exécute les cellules 2 à 45** et compare ce qu'il calcule à ce que calcule l'application avec ses paramètres par défaut :
+Le fichier `tests/reference/CDP_11.ipynb` est le notebook ; `tests/test_parite_notebook.py` en **exécute les cellules 2 à 45** et compare ce qu'il calcule à ce que calcule l'application avec ses paramètres par défaut :
 
 - les entrées : paramètres, 9 palettes (7 × 4 536 kg et 2 × 3 000 kg) et 54 colis sont ceux de la cellule 2 ;
 - **le code lui-même** : l'arbre syntaxique de chaque cellule reprise (3 à 45, hors affichage) est identique à celui du notebook, aux quatre accroches `[APPLICATION]` près ;
@@ -414,12 +465,12 @@ palettiseur/
   iata.py                   classes de colis spéciaux, couleurs, règles de séparation
   geometrie.py              orientations, chevauchement, support, contacts
   optimisation.py           exécution du notebook, journal, et moteur de relais (placement multi-départ, fusion, tassements)
-  dat.py                    partition des colis par DAT (vérification)
+  dat.py                    obligations de regroupement par priorité et DAT (relais, ajouts, vérification)
   verification.py           contrôle indépendant du plan (erreurs / avertissements)
   coloriage.py              bornes de la heat map
   avion.py                  emplacements libres, plan de la soute, attribution des palettes aux emplacements, bilan de masse
   indicateurs.py            indicateurs de qualité d'une palette (cellules 24 et 25 du notebook)
-  notebook_cdp.py           code du notebook CDP_9 repris tel quel, accroches et conversion vers l'application (gabarit compris)
+  notebook_cdp.py           code du notebook CDP_11 repris tel quel, accroches et conversion vers l'application (gabarit compris)
   flotte.py                 plusieurs avions : estimation, répartition par priorité, avion supplémentaire, ajout sans recalcul,
                             placement optimisé des non placés sans toucher aux palettes calculées
   fichiers.py               import CSV / JSON, exports
@@ -437,7 +488,7 @@ data/emballages.json        matières d'emballage et mots-clés du manifeste (é
 ui/                         interface : index.html, style.css, app.js, vue3d.js (Three.js embarqué), separateurs.js (panneaux
                             redimensionnables), plan_soute.js (plan de la soute)
 tests/                      tests pytest (dont parcours complet de l'interface dans Chromium)
-tests/reference/CDP_9.ipynb le notebook de référence, exécuté par les tests de parité
+tests/reference/CDP_11.ipynb le notebook de référence, exécuté par les tests de parité
 docs/captures/              captures d'écran
 ```
 
@@ -450,7 +501,7 @@ pip install pytest            # + playwright pour les tests d'interface, openpyx
 python -m pytest tests -q
 ```
 
-Les tests couvrent la géométrie, le tableau IATA, chaque phase du pipeline (validité d'un chargement, visibilité IATA, fusion, tassement vertical et horizontal, recentrage, zones), l'heuristique sur des listes aléatoires (aucune erreur de vérification, y compris pour chaque état intermédiaire, avec et sans les règles du projet), la **parité avec le notebook** (voir [ci-dessus](#parité-avec-le-notebook) : le notebook est exécuté et comparé position par position), le regroupement par DAT (groupes compatibles, DAT conflictuels, regroupement relâché), les catégories A et B, le gabarit de la palette 8 (moteur, vérification, plan, 3D), les deux axes des côtés, la visibilité des colis dangereux à chaque étape, le couloir, la matière d'emballage sans effet, les emplacements, le plan de la soute et les palettes aux caractéristiques propres, les indicateurs de qualité, l'absence de colis isolé, le lecteur `.xlsx` (comparé à openpyxl) et `.ods`, l'import des cargo lists modifiée et brute, les nouveautés de CDP_8 (priorités, destinations, colis non gerbables, munitions, TRIPAL exclusive, répartition sur plusieurs avions, avion supplémentaire, ajout sans recalcul : `tests/test_cdp8.py`), l'ajout sans recalcul sur les palettes existantes d'abord et le mémo (`tests/test_cdp9.py`), le placement optimisé des colis non placés sans toucher aux palettes calculées (`tests/test_non_places.py`), la vérification, la heat map, l'import/export, le calcul en arrière-plan, le moteur de relais et l'interface dans Chromium (parcours complet avec import Excel, import brut modifiable, plusieurs avions et ajout sans recalcul, mémo, surbrillance depuis la liste et groupe des non placés, liste modifiable, séparateurs, plan de la soute, palettes identiques ou non, ordre de la colonne de droite, avancement du calcul). Compter une quinzaine de minutes pour toute la suite : le notebook n'est pas optimisé (une trentaine de secondes pour l'heuristique des 54 colis, exécutée plusieurs fois) et le parcours d'interface calcule plusieurs plans. Pour régénérer les captures : `PALETTISEUR_CAPTURES=docs/captures python -m pytest tests/test_interface.py`.
+Les tests couvrent la géométrie, le tableau IATA, chaque phase du pipeline (validité d'un chargement, visibilité IATA, fusion, tassement vertical et horizontal, recentrage, zones), l'heuristique sur des listes aléatoires (aucune erreur de vérification, y compris pour chaque état intermédiaire, avec et sans les règles du projet), la **parité avec le notebook** (voir [ci-dessus](#parité-avec-le-notebook) : le notebook est exécuté et comparé position par position), les regroupements obligatoires (bornes identiques à celles du notebook, DAT conflictuels, DAT trop lourd, aucun relâchement, vérification en erreur), les catégories A et B, le gabarit de la palette 8 (moteur, vérification, plan, 3D), les deux axes des côtés, la visibilité des colis dangereux à chaque étape, le couloir, la matière d'emballage sans effet, les emplacements, le plan de la soute et les palettes aux caractéristiques propres, les indicateurs de qualité, l'absence de colis isolé, le lecteur `.xlsx` (comparé à openpyxl) et `.ods`, l'import des cargo lists modifiée et brute, les nouveautés de CDP_8 (priorités, destinations, colis non gerbables, munitions, TRIPAL exclusive, répartition sur plusieurs avions, avion supplémentaire, ajout sans recalcul : `tests/test_cdp8.py`), l'ajout sans recalcul sur les palettes existantes d'abord et le mémo (`tests/test_cdp9.py`), le placement optimisé des colis non placés sans toucher aux palettes calculées (`tests/test_non_places.py`), les obligations dans le moteur de relais, la répartition entre avions et les ajouts, et le retrait d'un colis supprimé ou modifié avec le recalcul de sa seule palette (`tests/test_cdp11.py`), la vérification, la heat map, l'import/export, le calcul en arrière-plan, le moteur de relais et l'interface dans Chromium (parcours complet avec import Excel, import brut modifiable, plusieurs avions et ajout sans recalcul, mémo, surbrillance depuis la liste et groupe des non placés, suppression et modification d'un colis après un calcul, liste modifiable, séparateurs, plan de la soute, palettes identiques ou non, ordre de la colonne de droite, avancement du calcul). Compter une quinzaine de minutes pour toute la suite : le notebook n'est pas optimisé (une trentaine de secondes pour l'heuristique des 54 colis, exécutée plusieurs fois) et le parcours d'interface calcule plusieurs plans. Pour régénérer les captures : `PALETTISEUR_CAPTURES=docs/captures python -m pytest tests/test_interface.py`.
 
 ## Limites et pistes d'amélioration
 

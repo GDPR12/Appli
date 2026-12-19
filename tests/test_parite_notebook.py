@@ -1,4 +1,4 @@
-"""Parité avec le notebook CDP_9 : on exécute les cellules du vrai notebook (``tests/reference/CDP_9.ipynb``) et on compare
+"""Parité avec le notebook CDP_11 : on exécute les cellules du vrai notebook (``tests/reference/CDP_11.ipynb``) et on compare
 son résultat à celui de l'application, avec les paramètres par défaut (ceux de la cellule 2).
 
 Le notebook étant déterministe tant que sa VND s'arrête d'elle-même (« aucune amélioration dans les recherches
@@ -19,7 +19,7 @@ from palettiseur.ressources import chemin_donnees
 from palettiseur.verification import verifier
 
 R = regles()
-NOTEBOOK = Path(__file__).parent / "reference" / "CDP_9.ipynb"
+NOTEBOOK = Path(__file__).parent / "reference" / "CDP_11.ipynb"
 
 
 @pytest.fixture(scope="module")
@@ -97,12 +97,20 @@ def heuristiques(nb):
 
 def test_heuristique_identique_au_notebook(heuristiques):
     res_nb, res_app = heuristiques
-    essais = lambda r: [(e["ordre"], e["plateformes"], e["palettes"], e["hauteur"], e["positions"]) for e in r["heuristique"]["essais"]]
+    essais = lambda r: [(e["ordre"], e["plateformes"], e.get("palettes"), e.get("hauteur"), e.get("echec_colis"), e["positions"])
+                        for e in r["heuristique"]["essais"]]
     assert essais(res_app) == essais(res_nb)
-    assert [(e["ordre"], e["palettes"], round(e["hauteur"], 2), e["positions"]) for e in res_nb["heuristique"]["essais"]] == [
-        (1, 2, 2.84, 66753), (2, 2, 3.34, 62532), (3, 2, 3.37, 65090), (4, 2, 4.03, 61983), (5, 4, 6.97, 67059),
-        (6, 3, 3.74, 67382)]                                  # CDP_9 : le contact latéral fait retenir le premier essai
+    # CDP_11 : priorité et DAT sont des obligations ; les essais 5 et 6 échouent faute de pouvoir les respecter
+    assert [(e["ordre"], e.get("palettes"), round(e.get("hauteur", 0), 2), e.get("echec_colis"), e["positions"])
+            for e in res_nb["heuristique"]["essais"]] == [
+        (1, 2, 2.84, None, 56933), (2, 2, 3.34, None, 54056), (3, 2, 3.37, None, 55538), (4, 2, 4.03, None, 53004),
+        (5, None, 0, "5980", 43716), (6, None, 0, "6167", 15332)]
     assert res_app["heuristique"]["ordre_retenu"] == res_nb["heuristique"]["ordre_retenu"] == 1
+    strategies = lambda r: [(s["strategie"], s["reussie"], s.get("palettes"), s.get("dispersion_DAT"), s.get("positions"))
+                            for s in r["heuristique"]["strategies"]]
+    assert strategies(res_app) == strategies(res_nb)
+    assert [s["strategie"] for s in res_nb["heuristique"]["strategies"]] == ["blocs_obligatoires", "ordre_individuel_controle"]
+    assert res_app["heuristique"]["strategie"] == res_nb["heuristique"]["strategie"] == "ordre_individuel_controle"
     assert res_app["heuristique"]["positions_testees"] == res_nb["heuristique"]["positions_testees"]
     assert instantane(res_app) == instantane(res_nb)         # chaque colis exactement à la même position
     assert len(res_nb["palettes"]) == 2 and sum(len(c["colis"]) for c in res_nb["palettes"]) == 54
@@ -115,7 +123,7 @@ def test_import_excel_avec_matieres_donne_le_meme_placement_que_le_notebook(nb, 
     lu = import_cargo.lire_fichier(chemin_donnees("exemple_cargo.xlsx"))
     lot = [Colis.depuis_dict(c) for c in lu["colis"]]
     assert {c.emballage for c in lot} >= {"carton", "fibre", "bois"}
-    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_9 ; le manifeste
+    # une seule ligne du manifeste n'a pas de mesures (colis 5725) : le notebook utilise celles de CDP_11 ; le manifeste
     # ne porte ni la priorité ni le caractère gerbable : on reprend ceux du notebook (priorité 1, r = 1).
     for c in lot:
         if c.numero == "5725":
@@ -140,11 +148,11 @@ def test_les_phases_deterministes_sont_les_memes_que_celles_du_notebook(nb, heur
         nb["tasser_colis_vers_centre"](res_nb, nb["palettes"])            # tassement en trois dimensions
         notebook_cdp.tasser_colis_vers_centre(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
-        nb["tasser_empilements_vers_centre"](res_nb, nb["palettes"], nb["colis"])     # translation collective (CDP_9)
+        nb["tasser_empilements_vers_centre"](res_nb, nb["palettes"], nb["colis"])     # translation collective
         notebook_cdp.tasser_empilements_vers_centre(mien, nb["palettes"], nb["colis"])
         assert instantane(mien) == instantane(res_nb)
         assert mien["tassement_collectif"]["historique"] == res_nb["tassement_collectif"]["historique"]
-        nb["reprendre_tassement_individuel"](res_nb, nb["palettes"])                   # reprise individuelle (CDP_9)
+        nb["reprendre_tassement_individuel"](res_nb, nb["palettes"])                   # reprise individuelle
         notebook_cdp.reprendre_tassement_individuel(mien, nb["palettes"])
         assert instantane(mien) == instantane(res_nb)
         assert notebook_cdp.contact_lateral_total(mien["palettes"]) == nb["contact_lateral_total"](res_nb["palettes"])
@@ -276,7 +284,7 @@ def test_le_module_reprend_les_cellules_du_notebook_sans_modification():
     cellules = ["".join(c["source"]) for c in json.load(open(NOTEBOOK, encoding="utf-8"))["cells"]]
     source = Path(notebook_cdp.__file__).read_text(encoding="utf-8")
     source = source[:source.index("# Adaptation à l'application")]
-    morceaux = re.split(r"\n# =+\n# Notebook CDP_9, cellule (\d+) : [^\n]*\n# =+\n", source)
+    morceaux = re.split(r"\n# =+\n# Notebook CDP_11, cellule (\d+) : [^\n]*\n# =+\n", source)
     assert len(morceaux) % 2 == 1
     du_module = {int(morceaux[i]): morceaux[i + 1] for i in range(1, len(morceaux), 2)}
     assert sorted(du_module) == [n for n in range(3, 46) if n != 25]            # la cellule 25 ne fait qu'afficher

@@ -31,6 +31,11 @@ let vue = null;
 const PRIORITES = { 1: 'AOG', 2: 'Immédiat', 3: 'Urgent', 4: 'Routine' };
 const PRIORITES_COURTES = { 1: 'AOG', 2: 'Imm.', 3: 'Urg.', 4: 'Rout.' };
 const BOOLEENS = ['fragile', 'non_gerbable', 'munition'];
+// Champs qui changent le placement : modifiés après un calcul, le colis quitte sa palette (recalculée seule sans lui)
+// et rejoint les colis non placés.
+const CHAMPS_PLACEMENT = ['longueur', 'largeur', 'hauteur', 'masse', 'classe', 'fragile', 'non_gerbable', 'munition',
+  'priorite', 'destination', 'dat', 'quantite'];
+const CHAMPS_INFO = ['commentaire', 'emballage', 'reference'];
 
 // ---------------------------------------------------------------- utilitaires
 function notifier(message, erreur = false, html = false) {
@@ -196,13 +201,17 @@ function surSoumission(e) {
   const zoneErreur = $('#erreur-formulaire');
   if (erreurs.length) { zoneErreur.textContent = 'Corrigez : ' + erreurs.join(' ; ') + '.'; zoneErreur.hidden = false; return; }
   const ajout = etat.edition === null;
-  if (ajout) etat.colis.push(colis); else etat.colis[etat.edition] = colis;
+  const indice = ajout ? etat.colis.length : etat.edition;
+  const ancien = ajout ? null : { ...etat.colis[indice] };
+  if (ajout) etat.colis.push(colis); else etat.colis[indice] = colis;
   sauvegarderLocal();
-  // Ajout après un calcul : le colis rejoint les non placés, en bas de la liste, avec les trois façons de les placer.
-  const groupe = ajout && etat.avions.length > 0;
-  if (!groupe) marquerPerime();
+  // Après un calcul, la liste et le chargement restent d'accord : un colis ajouté rejoint les non placés, en bas de la
+  // liste, avec les trois façons de les placer ; un colis modifié quitte sa palette (recalculée seule) et les rejoint.
+  const calcule = etat.avions.length > 0;
+  if (!calcule) marquerPerime();
+  else if (!ajout) apresModification(indice, ancien);
   afficherListe();
-  if (groupe) signalerLigne(etat.colis.length - 1);
+  if (calcule && ajout) signalerLigne(indice);
   reinitialiserFormulaire();
   $('#f-longueur').focus();
 }
@@ -253,6 +262,93 @@ function marquerPerime() {
   if (!etat.resultat) return;
   etat.perime = true;
   $('#bilan-perime').hidden = false;
+}
+/** Le colis d'une ligne est-il dans le chargement calculé (sur une palette ou parmi les non placés d'un avion) ? */
+function dansLeChargement(c) {
+  const unites = new Set(unitesDeLigne(c));
+  return [...unites].some((n) => etat.indexColis[n])
+    || etat.avions.some((a) => (a.non_places || []).some((x) => unites.has(x.colis.numero)));
+}
+/** Une ligne vient d'être modifiée après un calcul (``ancien`` : ses valeurs d'avant). Si un champ qui change le
+ *  placement a changé, ses unités quittent leur palette, recalculée seule sans elles, et le colis rejoint les non
+ *  placés ; sinon (numéro, commentaire…), le chargement est seulement mis à jour. */
+function apresModification(i, ancien) {
+  const c = etat.colis[i];
+  const change = CHAMPS_PLACEMENT.some((ch) => (ancien[ch] ?? valeurDefaut(ch)) !== (c[ch] ?? valeurDefaut(ch)));
+  if (change && dansLeChargement(ancien)) {
+    retirerDuChargement(unitesDeLigne(ancien), unitesDeLigne(c).map((n) => ({ ...c, numero: n, quantite: 1 })),
+      `Colis ${c.numero} modifié`);
+  } else if (!change) {
+    synchroniserInfos(ancien, c);
+  }
+}
+/** Numéro, commentaire, emballage ou référence changés : mêmes valeurs dans le chargement, sans recalcul. */
+function synchroniserInfos(ancien, c) {
+  const anciennes = unitesDeLigne(ancien), nouvelles = unitesDeLigne(c);
+  const correspondance = Object.fromEntries(anciennes.map((n, k) => [n, nouvelles[k] ?? n]));
+  let touche = false;
+  for (const a of etat.avions) {
+    const colisDuChargement = [...a.palettes.flatMap((pal) => pal.placements.map((p) => p.colis)), ...(a.non_places || []).map((x) => x.colis)];
+    for (const x of colisDuChargement) {
+      if (!(x.numero in correspondance)) continue;
+      x.numero = correspondance[x.numero];
+      for (const ch of CHAMPS_INFO) x[ch] = c[ch] ?? '';
+      touche = true;
+    }
+  }
+  if (!touche) return;
+  indexerColis();
+  if (etat.selection && correspondance[etat.selection.numero]) etat.selection = null;
+  afficherVue();
+}
+/** Retraits après un calcul, l'un après l'autre (chacun part du chargement laissé par le précédent). */
+let fileRetraits = Promise.resolve();
+let titreAvancement = '';
+function retirerDuChargement(numeros, aReplacer, titre) {
+  fileRetraits = fileRetraits.then(() => executerRetrait(numeros, aReplacer, titre));
+  return fileRetraits;
+}
+/** Retire des unités du chargement : chaque palette qui les portait est confectionnée de nouveau, seule, sans elles
+ *  (méthode du notebook, en arrière-plan) ; les autres palettes ne changent pas. ``aReplacer`` : unités modifiées,
+ *  remises parmi les non placés. */
+async function executerRetrait(numeros, aReplacer, titre) {
+  if (!etat.avions.length) return;
+  const boutons = ['#btn-optimiser', '#btn-ajouter-direct'].map((s) => $(s)).filter(Boolean).concat($$('[data-non-places]'));
+  boutons.forEach((b) => { b.disabled = true; });
+  $('#chargement').hidden = false;
+  decalageAvions = 0;
+  titreAvancement = `${titre} : recalcul de sa palette · `;
+  afficherAvancement({ libelle: 'Préparation', phase: 'preparation', ecoule: 0, ecoule_phase: 0, budget: etat.parametres.temps_limite });
+  try {
+    const dem = await api('/api/retirer_demarrer', { avions: etat.avions, numeros, a_replacer: aReplacer });
+    const rep = await attendreCalcul(dem.id);
+    const perime = etat.perime;
+    garderFocusListe(() => installerAvions(rep.avions, etat.avionCourant));
+    etat.perime = perime;
+    $('#bilan-perime').hidden = !perime;
+    const r = rep.retrait;
+    const modes = { recalculee: 'recalculée seule', retrait: 'disposition gardée, sans lui', vide: 'vide, retirée' };
+    const pals = r.palettes.map((x) => `${etat.avions.length > 1 ? `A${x.avion}·` : ''}P${x.palette} ${modes[x.mode]}`);
+    notifier(`${titre} : retiré du chargement` + (pals.length ? ` (${pals.join(', ')})` : '')
+      + (aReplacer.length ? ', à replacer en bas de la liste' : '') + '. Les autres palettes n\'ont pas changé.');
+  } catch (e) {
+    notifier(`${titre} : retrait impossible (${e.message}).`, true);
+  } finally {
+    titreAvancement = '';
+    $('#chargement').hidden = true;
+    boutons.forEach((b) => { b.disabled = false; });
+    majBoutonsDirects();
+  }
+}
+/** Redessine sans faire perdre la case de la liste en cours de saisie. */
+function garderFocusListe(redessiner) {
+  const actif = document.activeElement;
+  const tr = actif?.closest?.('#table-colis tr.ligne-colis');
+  const champ = actif?.dataset?.champ;
+  redessiner();
+  if (tr && champ && !document.body.contains(actif)) {
+    $(`#table-colis tr.ligne-colis[data-index="${tr.dataset.index}"] [data-champ="${champ}"]`)?.focus();
+  }
 }
 /** Unités d'une ligne de la liste (une ligne de quantité 3 « A » donne A-1, A-2 et A-3, comme pour le calcul). */
 function unitesDeLigne(c) {
@@ -390,6 +486,7 @@ function surModifListe(e) {
     const valeur = valeurChamp(champ, el, i);
     if (valeur === (c[champ] ?? valeurDefaut(champ))) { erreurListe(''); return; }
     const ancienNumero = c.numero;
+    const ancien = { ...c };
     c[champ] = valeur;
     erreurListe('');
     if (champ === 'classe') {
@@ -402,7 +499,8 @@ function surModifListe(e) {
       etat.selection = null; vue.selectionner(null); afficherInfoColis(null);
     }
     if (etat.edition === i) remplirFormulaire(c);
-    sauvegarderLocal(); majTotaux(); marquerPerime();
+    sauvegarderLocal(); majTotaux();
+    if (etat.avions.length) apresModification(i, ancien); else marquerPerime();
   } catch (erreur) {
     // valeur refusée : on remet l'ancienne et on le signale un instant
     const ancien = el.type === 'checkbox' ? !el.checked : (c[champ] ?? '');
@@ -438,9 +536,17 @@ function surClicListe(e) {
   const i = parseInt(tr.dataset.index, 10);
   const action = e.target.dataset.action;
   if (action === 'supprimer') {
-    etat.colis.splice(i, 1);
+    const [c] = etat.colis.splice(i, 1);
     if (etat.edition === i) reinitialiserFormulaire();
-    sauvegarderLocal(); marquerPerime(); afficherListe(); return;
+    else if (etat.edition !== null && etat.edition > i) etat.edition -= 1;
+    if (etat.selection && unitesDeLigne(c).includes(etat.selection.numero)) {
+      etat.selection = null; vue.selectionner(null); afficherInfoColis(null);
+    }
+    sauvegarderLocal(); afficherListe();
+    // Après un calcul, le colis quitte aussi le chargement : sa palette est recalculée seule, les autres ne changent pas.
+    if (etat.avions.length && dansLeChargement(c)) retirerDuChargement(unitesDeLigne(c), [], `Colis ${c.numero} supprimé`);
+    else if (!etat.avions.length) marquerPerime();
+    return;
   }
   if (action === 'editer') {
     etat.edition = i;
@@ -628,7 +734,7 @@ function afficherAvancement(e) {
   const temps = $('#chargement-temps');
   const total = (e.avions || 1) + decalageAvions;
   const avion = total > 1 ? `Avion ${(e.avion || 1) + decalageAvions} sur ${total} · ` : '';
-  phase.innerHTML = `<strong>${echapper(avion + e.libelle)}</strong>`;
+  phase.innerHTML = `<strong>${echapper(titreAvancement + avion + e.libelle)}</strong>`;
   if (e.phase === 'vnd' && e.budget_phase) {
     const part = Math.min(1, e.ecoule_phase / e.budget_phase);
     barre.className = ''; barre.style.width = `${Math.round(part * 100)}%`;
@@ -992,7 +1098,7 @@ function afficherBilan() {
     ligne(`Passagers (${b.passagers})`, `${nombre(b.masse_passagers)} kg`),
     ligne('Hauteur globale', `${nombre(b.hauteur_globale)} cm`),
     ligne('Somme des hauteurs', `${nombre(b.somme_hauteurs)} cm`),
-    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_9' : 'moteur de relais (hors notebook)'}`),
+    ligne('Calcul', `${res.moteur === 'notebook' ? `${res.iterations} essais d'heuristique` : `${res.iterations} constructions`} · ${duree(res.duree)} · ${res.moteur === 'notebook' ? 'code du notebook CDP_11' : 'moteur de relais (hors notebook)'}`),
   ].join('');
   if (etat.avions.length > 1) {
     const total = (f) => etat.avions.reduce((s, a) => s + f(a), 0);
